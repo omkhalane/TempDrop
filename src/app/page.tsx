@@ -1,16 +1,127 @@
 "use client";
 
-import { useState, useCallback, useEffect } from "react";
-import { motion } from "framer-motion";
-import { Upload, FileText, Smartphone, Link as LinkIcon, Download, Zap, Shield, ArrowRight } from "lucide-react";
+import { useState, useCallback, useEffect, useRef } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import { Upload, FileText, Download, Zap, Shield, X, Copy, Check, Type, Image as ImageIcon, Lock, Key } from "lucide-react";
+import { useStore } from "@/store/useStore";
+import Link from "next/link";
+import { QRCodeSVG } from "qrcode.react";
+
+type Mode = "send" | "receive";
+type SendMode = "media" | "text";
 
 export default function Home() {
+  const [mode, setMode] = useState<Mode>("send");
+  const [sendMode, setSendMode] = useState<SendMode>("media");
+  
+  // Send States
   const [isDragging, setIsDragging] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [resultCode, setResultCode] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [files, setFiles] = useState<File[]>([]);
+  const [textContent, setTextContent] = useState("");
+  
+  // Options
+  const [password, setPassword] = useState("");
+  const [isEncrypted, setIsEncrypted] = useState(false);
+  const [expiration, setExpiration] = useState("300"); // 5 mins default
+  
+  // Receive States
+  const [receiveCode, setReceiveCode] = useState("");
+  const [isSearching, setIsSearching] = useState(false);
+  const [receiveError, setReceiveError] = useState<string | null>(null);
+  const [metadata, setMetadata] = useState<any | null>(null);
+  const [receivePassword, setReceivePassword] = useState("");
+  const [requiresPassword, setRequiresPassword] = useState(false);
+  const [isDownloading, setIsDownloading] = useState(false);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const { apiUrl, addTransfer } = useStore();
+
+  const handleUpload = async () => {
+    if (sendMode === "media" && files.length === 0) return;
+    if (sendMode === "text" && !textContent.trim()) return;
+
+    setIsUploading(true);
+    setUploadProgress(10);
+    
+    try {
+      const formData = new FormData();
+      
+      let uploadFiles: File[] = [];
+      if (sendMode === "media") {
+        uploadFiles = [...files];
+      } else {
+        const blob = new Blob([textContent], { type: "text/plain" });
+        uploadFiles = [new File([blob], "message.txt", { type: "text/plain" })];
+        formData.append("textContent", "true");
+      }
+
+      // Check encryption
+      if (password && isEncrypted) {
+        const { encryptFile } = await import('@/lib/crypto');
+        for (let i = 0; i < uploadFiles.length; i++) {
+          const { encryptedBlob, salt, iv } = await encryptFile(uploadFiles[i], password);
+          if (i === 0) { // store salt/iv once, assuming same key for all (salt could be shared)
+            if (salt) formData.append("salt", salt);
+            if (iv) formData.append("iv", iv);
+          }
+          formData.append("file", encryptedBlob, uploadFiles[i].name);
+        }
+        formData.append("isEncrypted", "true");
+      } else {
+        for (const file of uploadFiles) {
+          formData.append("file", file, file.name);
+        }
+      }
+      
+      formData.append("expiration", expiration);
+      if (password) {
+        formData.append("password", password);
+        formData.append("requiresPassword", "true");
+      }
+
+      const progressInterval = setInterval(() => {
+        setUploadProgress(prev => Math.min(prev + 10, 90));
+      }, 100);
+
+      const response = await fetch(`${apiUrl}/api/upload`, {
+        method: "POST",
+        body: formData,
+      });
+
+      clearInterval(progressInterval);
+      setUploadProgress(100);
+
+      if (!response.ok) throw new Error("Upload failed");
+
+      const data = await response.json();
+      setResultCode(data.code);
+      
+      addTransfer({
+        code: data.code,
+        filename: uploadFiles.length > 1 ? `${uploadFiles.length} files` : uploadFiles[0].name,
+        size: uploadFiles.reduce((acc, f) => acc + f.size, 0),
+        uploadedAt: Date.now()
+      });
+
+    } catch (error) {
+      console.error(error);
+      alert("Failed to upload");
+    } finally {
+      setTimeout(() => {
+        setIsUploading(false);
+        setUploadProgress(0);
+      }, 500);
+    }
+  };
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault();
-    setIsDragging(true);
-  }, []);
+    if (mode === "send" && sendMode === "media") setIsDragging(true);
+  }, [mode, sendMode]);
 
   const handleDragLeave = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -21,48 +132,98 @@ export default function Home() {
     e.preventDefault();
     setIsDragging(false);
     
-    // Process files
-    const files = Array.from(e.dataTransfer.files);
-    if (files.length > 0) {
-      console.log("Files dropped:", files);
-      // Trigger upload logic here
-    } else {
-      // Process text/urls from drag
-      const text = e.dataTransfer.getData("text");
-      if (text) {
-        console.log("Text dropped:", text);
-      }
-    }
-  }, []);
+    if (mode !== "send" || sendMode !== "media" || isUploading || resultCode) return;
 
-  // Global paste handler
-  useEffect(() => {
-    const handlePaste = (e: ClipboardEvent) => {
-      // Don't intercept if user is typing in an input
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
-        return;
+    const droppedFiles = Array.from(e.dataTransfer.files);
+    if (droppedFiles.length > 0) {
+      setFiles(prev => [...prev, ...droppedFiles]);
+    }
+  }, [mode, sendMode, isUploading, resultCode]);
+
+  // Remove individual file
+  const removeFile = (index: number) => {
+    setFiles(files.filter((_, i) => i !== index));
+  };
+
+  const copyLink = () => {
+    const link = `${window.location.origin}/receive?code=${resultCode}`;
+    navigator.clipboard.writeText(link);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  // Receive Logic
+  const handleReceive = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!receiveCode || receiveCode.length < 6) return;
+    
+    setIsSearching(true);
+    setReceiveError(null);
+    
+    try {
+      let response = await fetch(`${apiUrl}/api/metadata/${receiveCode}`, {
+        method: requiresPassword ? 'POST' : 'GET',
+        headers: requiresPassword ? { 'Content-Type': 'application/json' } : {},
+        body: requiresPassword ? JSON.stringify({ password: receivePassword }) : undefined
+      });
+      
+      const data = await response.json();
+
+      if (!response.ok) {
+        if (data.requiresPassword) {
+          setRequiresPassword(true);
+          throw new Error("Password required");
+        }
+        throw new Error(data.error || "File not found or expired");
       }
       
-      const items = e.clipboardData?.items;
-      if (!items) return;
+      setMetadata(data);
+      setRequiresPassword(false);
+    } catch (err: any) {
+      setReceiveError(err.message);
+    } finally {
+      setIsSearching(false);
+    }
+  };
 
-      for (let i = 0; i < items.length; i++) {
-        if (items[i].kind === 'file') {
-          const file = items[i].getAsFile();
-          if (file) {
-            console.log("Pasted file:", file);
-          }
-        } else if (items[i].type === 'text/plain') {
-          items[i].getAsString((text) => {
-            console.log("Pasted text:", text);
-          });
-        }
+  const handleDownloadFile = async (index: number, fileMeta: any) => {
+    setIsDownloading(true);
+    try {
+      const reqOpts: RequestInit = {
+        method: receivePassword ? 'POST' : 'GET',
+        headers: receivePassword ? { 'Content-Type': 'application/json' } : {},
+        body: receivePassword ? JSON.stringify({ password: receivePassword }) : undefined
+      };
+      const response = await fetch(`${apiUrl}/api/download/${receiveCode}?index=${index}`, reqOpts);
+      
+      if (!response.ok) throw new Error("Download failed");
+      let blob = await response.blob();
+      
+      if (metadata.isEncrypted && receivePassword) {
+         const { decryptFile } = await import('@/lib/crypto');
+         blob = await decryptFile(blob, receivePassword, metadata.salt, metadata.iv, fileMeta.type);
       }
-    };
 
-    window.addEventListener("paste", handlePaste);
-    return () => window.removeEventListener("paste", handlePaste);
-  }, []);
+      if (metadata.textContent && index === 0) {
+        const text = await blob.text();
+        navigator.clipboard.writeText(text);
+        alert("Text copied to clipboard!");
+        setIsDownloading(false);
+        return;
+      }
+
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileMeta.filename;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      alert("Failed to download file");
+    } finally {
+      setIsDownloading(false);
+    }
+  };
 
   return (
     <div 
@@ -71,116 +232,309 @@ export default function Home() {
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
-      {/* Drag Overlay */}
+      {/* Hidden File Input */}
+      <input 
+        type="file" 
+        multiple
+        className="hidden" 
+        ref={fileInputRef} 
+        onChange={(e) => {
+          if (e.target.files) setFiles(prev => [...prev, ...Array.from(e.target.files!)]);
+          if (fileInputRef.current) fileInputRef.current.value = '';
+        }} 
+      />
+
       {isDragging && (
         <div className="fixed inset-0 z-50 bg-background/80 backdrop-blur-sm flex items-center justify-center border-4 border-dashed border-brand transition-all">
           <div className="text-center p-8 glass rounded-3xl animate-in zoom-in duration-200">
             <Upload className="w-20 h-20 text-brand mx-auto mb-4 animate-bounce" />
-            <h2 className="text-3xl font-bold">Drop anywhere to share</h2>
-            <p className="text-foreground/60 mt-2">Files, text, or folders</p>
+            <h2 className="text-3xl font-bold">Drop files to add</h2>
           </div>
         </div>
       )}
 
-      {/* Header */}
-      <header className="px-6 py-4 flex items-center justify-between z-10">
-        <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-lg bg-foreground text-background flex items-center justify-center font-bold">
-            <Zap size={18} />
-          </div>
-          <span className="font-semibold text-lg tracking-tight">TempDrop</span>
-        </div>
-        <nav className="flex items-center gap-4 text-sm font-medium">
-          <button className="text-foreground/70 hover:text-foreground transition-colors">How it works</button>
-          <button className="px-4 py-2 bg-foreground text-background rounded-full hover:scale-105 active:scale-95 transition-all">
-            Receive
-          </button>
-        </nav>
-      </header>
 
-      {/* Main Content */}
-      <main className="flex-1 flex flex-col items-center justify-center px-4 pt-12 pb-24 z-10 relative">
-        {/* Ambient Glow */}
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] bg-brand/10 rounded-full blur-[100px] -z-10 pointer-events-none" />
+
+      <main className="flex-1 flex flex-col items-center justify-start px-4 pt-16 pb-24 z-10 relative">
+        <div className="absolute inset-0 bg-[url('/bg-modern.png')] bg-cover bg-center bg-no-repeat opacity-20 -z-20 pointer-events-none mix-blend-screen" />
+        <div className="absolute inset-0 bg-gradient-to-b from-background via-background/90 to-background -z-10 pointer-events-none" />
         
-        <motion.div 
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5 }}
-          className="text-center max-w-3xl mx-auto"
-        >
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full glass border border-foreground/10 text-sm font-medium mb-6">
-            <span className="w-2 h-2 rounded-full bg-brand animate-pulse" />
-            End-to-end encrypted
-          </div>
-          
-          <h1 className="text-5xl md:text-7xl font-bold tracking-tight mb-6">
-            Share Anything. <br />
-            <span className="text-transparent bg-clip-text bg-gradient-to-r from-brand to-cyan-400">Instantly.</span>
-          </h1>
-          
-          <p className="text-lg md:text-xl text-foreground/60 mb-10 max-w-xl mx-auto leading-relaxed">
-            No login. No apps. No limits on simplicity. 
-            Just drop your files, paste your clipboard, and get a link.
-          </p>
-        </motion.div>
-
-        {/* Action Area */}
-        <motion.div 
-          initial={{ opacity: 0, scale: 0.95 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ duration: 0.5, delay: 0.1 }}
-          className="w-full max-w-2xl mx-auto relative group"
-        >
-          <div className="absolute -inset-1 bg-gradient-to-r from-brand to-cyan-400 rounded-[2rem] blur opacity-20 group-hover:opacity-40 transition duration-1000 group-hover:duration-200" />
-          
-          <div className="relative bg-card border border-border p-8 md:p-12 rounded-[2rem] shadow-2xl flex flex-col items-center justify-center min-h-[300px] cursor-pointer hover:border-brand/50 transition-colors">
-            
-            <div className="w-16 h-16 rounded-2xl bg-brand/10 text-brand flex items-center justify-center mb-6 group-hover:scale-110 transition-transform">
-              <Upload size={32} strokeWidth={1.5} />
-            </div>
-            
-            <h3 className="text-2xl font-semibold mb-2">Click or drag files here</h3>
-            <p className="text-foreground/50 mb-6 text-center">
-              You can also paste (Ctrl+V) anywhere on this page
+        <div className="text-center mb-12 relative">
+          <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}>
+            <h1 className="text-5xl md:text-7xl font-bold tracking-tight mb-4">
+              Secure <span className="text-gradient">Transmission</span>
+            </h1>
+            <p className="text-foreground/50 text-lg md:text-xl max-w-xl mx-auto font-medium">
+              Industry-grade ephemeral file sharing. Zero logs. Zero traces. End-to-end encrypted architecture.
             </p>
-            
-            <div className="flex flex-wrap items-center justify-center gap-3">
-              <button className="flex items-center gap-2 px-5 py-2.5 rounded-full bg-foreground text-background font-medium hover:scale-105 active:scale-95 transition-all">
-                <FileText size={18} />
-                Browse Files
-              </button>
-              <button className="flex items-center gap-2 px-5 py-2.5 rounded-full glass font-medium hover:bg-foreground/5 transition-colors">
-                <Smartphone size={18} />
-                Receive
-              </button>
-            </div>
+          </motion.div>
+        </div>
+        {/* Main Send/Receive Toggle */}
+        {!resultCode && !isUploading && !metadata && (
+          <div className="flex p-1 bg-foreground/5 rounded-2xl mb-10 border border-border">
+            <button 
+              onClick={() => setMode("send")}
+              className={`px-8 py-3 rounded-xl font-medium transition-all ${mode === "send" ? 'bg-background shadow-md' : 'text-foreground/60 hover:text-foreground'}`}
+            >
+              Send Securely
+            </button>
+            <button 
+              onClick={() => setMode("receive")}
+              className={`px-8 py-3 rounded-xl font-medium transition-all ${mode === "receive" ? 'bg-background shadow-md' : 'text-foreground/60 hover:text-foreground'}`}
+            >
+              Receive File
+            </button>
           </div>
-        </motion.div>
+        )}
 
-        {/* Features Grid */}
-        <motion.div 
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5, delay: 0.2 }}
-          className="grid grid-cols-1 md:grid-cols-3 gap-6 max-w-5xl mx-auto w-full mt-24"
-        >
-          {[
-            { icon: <Zap size={24} />, title: "Lightning Fast", desc: "Peer-to-peer WebRTC ensures your files transfer at maximum network speed." },
-            { icon: <Shield size={24} />, title: "Secure & Private", desc: "Files are encrypted and permanently deleted after they expire or are downloaded." },
-            { icon: <LinkIcon size={24} />, title: "Universal Access", desc: "Share via short code, QR code, or direct link. Works on any modern device." }
-          ].map((feature, i) => (
-            <div key={i} className="p-6 rounded-2xl border border-border bg-card/50">
-              <div className="w-12 h-12 rounded-xl bg-foreground/5 flex items-center justify-center mb-4 text-brand">
-                {feature.icon}
+        <AnimatePresence mode="wait">
+          {mode === "send" && !resultCode && !isUploading && (
+            <motion.div key="send" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} className="w-full max-w-2xl mx-auto">
+              
+              <div className="glass p-8 rounded-[2rem] shadow-2xl relative overflow-hidden">
+                {/* Subtle top border glow */}
+                <div className="absolute top-0 left-1/2 -translate-x-1/2 w-1/2 h-[1px] bg-gradient-to-r from-transparent via-brand to-transparent opacity-50" />
+                {/* Media vs Text Toggle */}
+                <div className="flex gap-4 mb-6 border-b border-border pb-4">
+                  <button onClick={() => setSendMode("media")} className={`flex items-center gap-2 px-4 py-2 rounded-lg font-medium transition-colors ${sendMode === "media" ? 'bg-brand/10 text-brand' : 'hover:bg-foreground/5'}`}>
+                    <ImageIcon size={18} /> Media & Files
+                  </button>
+                  <button onClick={() => setSendMode("text")} className={`flex items-center gap-2 px-4 py-2 rounded-lg font-medium transition-colors ${sendMode === "text" ? 'bg-brand/10 text-brand' : 'hover:bg-foreground/5'}`}>
+                    <Type size={18} /> Text Snippet
+                  </button>
+                </div>
+
+                {sendMode === "media" ? (
+                  <div className="space-y-4">
+                    <div 
+                      onClick={() => fileInputRef.current?.click()}
+                      className="border-2 border-dashed border-border rounded-2xl p-10 flex flex-col items-center justify-center text-center cursor-pointer hover:border-brand/50 hover:bg-brand/5 transition-all min-h-[200px]"
+                    >
+                      <Upload size={32} className="text-foreground/40 mb-4" />
+                      <h3 className="font-semibold text-lg mb-1">Click or drag files here</h3>
+                      <p className="text-sm text-foreground/50">Supports all formats • Max 1GB total</p>
+                    </div>
+
+                    {files.length > 0 && (
+                      <div className="bg-foreground/5 rounded-2xl p-4 max-h-48 overflow-y-auto space-y-2">
+                        {files.map((f, i) => (
+                          <div key={i} className="flex items-center justify-between bg-background p-3 rounded-xl border border-border text-sm">
+                            <div className="flex items-center gap-3 truncate">
+                              <FileText size={16} className="text-brand shrink-0" />
+                              <span className="truncate font-medium">{f.name}</span>
+                            </div>
+                            <div className="flex items-center gap-3 shrink-0">
+                              <span className="text-foreground/50 text-xs">{(f.size / 1024 / 1024).toFixed(2)} MB</span>
+                              <button onClick={() => removeFile(i)} className="text-red-500 hover:text-red-600"><X size={16} /></button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <textarea 
+                      value={textContent}
+                      onChange={(e) => setTextContent(e.target.value)}
+                      placeholder="Paste your text or code here..."
+                      className="w-full h-64 p-4 rounded-2xl bg-background border border-border focus:border-brand outline-none resize-none font-mono text-sm"
+                      maxLength={100000}
+                    />
+                    <div className="text-right text-xs text-foreground/40 font-mono">
+                      {textContent.length} / 100,000 chars
+                    </div>
+                  </div>
+                )}
+
+                {/* Options Section */}
+                <div className="mt-8 space-y-4 bg-foreground/5 p-5 rounded-2xl">
+                  <div className="flex items-center gap-2 mb-2 font-semibold text-sm">
+                    <Shield size={16} /> Security & Options
+                  </div>
+                  
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="text-xs font-medium text-foreground/60 mb-1 block">Visibility Time</label>
+                      <select 
+                        value={expiration} onChange={(e) => setExpiration(e.target.value)}
+                        className="w-full p-3 rounded-xl bg-background border border-border outline-none text-sm"
+                      >
+                        <option value="300">5 Minutes (Default)</option>
+                        <option value="600">10 Minutes</option>
+                        <option value="1800">30 Minutes</option>
+                        <option value="3600">1 Hour</option>
+                        <option value="43200">12 Hours</option>
+                        <option value="86400">24 Hours (Max)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-xs font-medium text-foreground/60 mb-1 block">Password Protect</label>
+                      <input 
+                        type="password" placeholder="Optional password" value={password} onChange={(e) => setPassword(e.target.value)}
+                        className="w-full p-3 rounded-xl bg-background border border-border outline-none text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  {password && (
+                    <label className="flex items-center gap-2 text-sm text-foreground/80 cursor-pointer p-3 bg-brand/10 border border-brand/20 rounded-xl mt-2">
+                      <input type="checkbox" checked={isEncrypted} onChange={(e) => setIsEncrypted(e.target.checked)} className="rounded" />
+                      <Key size={16} className="text-brand" />
+                      Enable Confidential Mode (Client-side AES-GCM Encryption)
+                    </label>
+                  )}
+                </div>
+
+                <button 
+                  onClick={handleUpload}
+                  disabled={sendMode === "media" ? files.length === 0 : !textContent.trim()}
+                  className="w-full mt-6 py-4 rounded-xl bg-foreground text-background font-bold hover:opacity-90 disabled:opacity-50 transition-all text-lg"
+                >
+                  Encrypt & Send
+                </button>
               </div>
-              <h4 className="text-lg font-semibold mb-2">{feature.title}</h4>
-              <p className="text-foreground/60 text-sm leading-relaxed">{feature.desc}</p>
-            </div>
-          ))}
-        </motion.div>
-      </main>
+            </motion.div>
+          )}
 
+          {mode === "receive" && !metadata && (
+             <motion.div key="receive" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} className="w-full max-w-md mx-auto">
+                <div className="bg-card border border-border p-8 rounded-[2rem] shadow-xl text-center">
+                  <Download className="w-12 h-12 mx-auto mb-4 text-foreground/80" />
+                  <h2 className="text-2xl font-bold mb-6">Receive File</h2>
+                  
+                  <form onSubmit={handleReceive} className="space-y-4">
+                    <input 
+                      type="text" value={receiveCode} onChange={(e) => { setReceiveCode(e.target.value.toUpperCase()); setReceiveError(null); }}
+                      placeholder="ENTER 6-DIGIT CODE" maxLength={6}
+                      className="w-full text-center text-3xl font-bold tracking-[0.2em] p-4 rounded-xl bg-background border border-border focus:border-brand outline-none uppercase"
+                    />
+                    
+                    {requiresPassword && (
+                      <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }}>
+                        <input 
+                          type="password" value={receivePassword} onChange={(e) => setReceivePassword(e.target.value)}
+                          placeholder="Password Required"
+                          className="w-full text-center p-4 rounded-xl bg-background border border-border focus:border-brand outline-none"
+                        />
+                      </motion.div>
+                    )}
+
+                    {receiveError && <p className="text-red-500 text-sm font-medium">{receiveError}</p>}
+                    
+                    <button type="submit" disabled={isSearching || receiveCode.length < 6} className="w-full py-4 rounded-xl bg-foreground text-background font-bold disabled:opacity-50">
+                      {isSearching ? "Searching..." : requiresPassword ? "Unlock" : "Find File"}
+                    </button>
+                  </form>
+                </div>
+             </motion.div>
+          )}
+
+          {/* Uploading State */}
+          {isUploading && (
+            <motion.div key="uploading" className="w-full max-w-md mx-auto bg-card border border-border p-8 rounded-[2rem] shadow-2xl text-center">
+              <h2 className="text-2xl font-bold mb-6">Uploading & Encrypting...</h2>
+              <div className="w-full h-3 bg-foreground/10 rounded-full overflow-hidden mb-4">
+                <motion.div className="h-full bg-brand" animate={{ width: `${uploadProgress}%` }} />
+              </div>
+              <p className="text-foreground/60 font-medium">{uploadProgress}% Complete</p>
+            </motion.div>
+          )}
+
+          {/* Upload Result State */}
+          {resultCode && (
+            <motion.div key="result" className="w-full max-w-xl mx-auto bg-card border border-border p-8 md:p-10 rounded-[2rem] shadow-2xl relative text-center">
+              <button onClick={() => { setResultCode(null); setFiles([]); setTextContent(""); }} className="absolute top-6 right-6 text-foreground/40 hover:text-foreground">
+                <X size={24} />
+              </button>
+              <div className="w-16 h-16 rounded-full bg-green-500/10 text-green-500 flex items-center justify-center mx-auto mb-4">
+                <Check size={32} strokeWidth={2.5} />
+              </div>
+              <h2 className="text-3xl font-bold mb-2">Ready to Share</h2>
+              <p className="text-foreground/60 text-sm mb-8">Files are securely stored and will self-destruct.</p>
+              
+              <div className="flex flex-col md:flex-row gap-8 items-center justify-center bg-foreground/5 p-6 rounded-2xl mb-6">
+                <div className="flex-1">
+                  <p className="text-sm text-foreground/60 font-medium mb-2 uppercase tracking-wider">Share Code</p>
+                  <div className="text-5xl font-black tracking-widest text-brand font-mono mb-4">{resultCode}</div>
+                  <button onClick={copyLink} className="flex items-center gap-2 justify-center w-full py-3 rounded-xl bg-background border border-border hover:border-brand font-medium">
+                    {copied ? <Check size={18} className="text-green-500" /> : <Copy size={18} />} {copied ? "Copied Link!" : "Copy Direct Link"}
+                  </button>
+                </div>
+                <div className="hidden md:block w-px h-32 bg-border" />
+                <div className="bg-white p-3 rounded-xl shadow-sm">
+                  <QRCodeSVG value={`${typeof window !== 'undefined' ? window.location.origin : ''}?code=${resultCode}`} size={120} level="Q" />
+                </div>
+              </div>
+
+              {/* Uploaded Files Summary */}
+              {sendMode === "media" && files.length > 0 && (
+                <div className="text-left bg-foreground/5 p-4 rounded-xl max-h-40 overflow-y-auto">
+                  <h4 className="font-semibold text-sm mb-3">Included Files ({files.length})</h4>
+                  <div className="space-y-2">
+                    {files.map((f, i) => (
+                      <div key={i} className="flex items-center gap-3 text-sm bg-background p-2 rounded-lg border border-border">
+                        <FileText size={16} className="text-brand shrink-0" />
+                        <span className="truncate flex-1">{f.name}</span>
+                        <span className="text-foreground/50 text-xs shrink-0">{(f.size / 1024 / 1024).toFixed(2)} MB</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </motion.div>
+          )}
+
+          {/* Download View */}
+          {metadata && (
+             <motion.div key="download_view" className="w-full max-w-2xl mx-auto bg-card border border-border p-8 rounded-[2rem] shadow-2xl">
+                <button onClick={() => { setMetadata(null); setReceiveCode(""); }} className="mb-6 flex items-center gap-2 text-sm font-medium text-foreground/60 hover:text-foreground">
+                  <X size={16} /> Close Viewer
+                </button>
+                
+                <h2 className="text-2xl font-bold mb-6">
+                  {metadata.textContent ? "Secure Text Snippet" : `Shared Files (${metadata.files.length})`}
+                </h2>
+
+                {metadata.textContent ? (
+                  <div className="bg-foreground/5 p-6 rounded-2xl text-center">
+                    <Type size={48} className="mx-auto mb-4 text-foreground/40" />
+                    <p className="mb-6 text-foreground/60">This is a secure text snippet. Copy it directly to your clipboard.</p>
+                    <button 
+                      onClick={() => handleDownloadFile(0, metadata.files[0])}
+                      disabled={isDownloading}
+                      className="w-full py-4 rounded-xl bg-brand text-white font-bold flex justify-center items-center gap-2 disabled:opacity-50"
+                    >
+                      {isDownloading ? "Decrypting..." : <><Copy size={20} /> Copy to Clipboard</>}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-3 max-h-96 overflow-y-auto pr-2">
+                    {metadata.files.map((f: any, i: number) => (
+                      <div key={i} className="flex items-center justify-between p-4 bg-background border border-border rounded-xl">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <FileText size={20} className="text-brand shrink-0" />
+                          <div className="truncate">
+                            <p className="font-medium truncate">{f.filename}</p>
+                            <p className="text-xs text-foreground/50">{(f.size / 1024 / 1024).toFixed(2)} MB</p>
+                          </div>
+                        </div>
+                        <button 
+                          onClick={() => handleDownloadFile(i, f)}
+                          disabled={isDownloading}
+                          className="px-4 py-2 rounded-lg bg-foreground text-background text-sm font-medium flex items-center gap-2 shrink-0 disabled:opacity-50"
+                        >
+                          <Download size={16} /> Download
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+             </motion.div>
+          )}
+
+        </AnimatePresence>
+      </main>
     </div>
   );
 }

@@ -1,0 +1,486 @@
+"use client";
+
+import { useEffect, useState, useRef, useCallback } from "react";
+import { useParams, useRouter } from "next/navigation";
+import { useStore } from "@/store/useStore";
+import { 
+  Send, Upload, X, Clock, Users, Mic, Square, Trash2, 
+  ImageIcon, FileText, Download, Check, CheckCheck, CornerDownRight, Reply
+} from "lucide-react";
+
+export default function RoomWorkspace() {
+  const params = useParams();
+  const router = useRouter();
+  const code = (params.code as string)?.toUpperCase();
+  const { apiUrl, roomTokens, adminTokens, addRoomToken } = useStore();
+
+  const [room, setRoom] = useState<any>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+
+  // Join State
+  const [needsJoin, setNeedsJoin] = useState(true);
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [avatar, setAvatar] = useState("😎");
+
+  // Chat State
+  const [chatMessage, setChatMessage] = useState("");
+  const [replyTo, setReplyTo] = useState<any | null>(null);
+  const [isTyping, setIsTyping] = useState(false);
+  
+  // Voice Recording State
+  const [isRecording, setIsRecording] = useState(false);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const markReadTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+
+  const isAdmin = !!adminTokens[code];
+  const userToken = roomTokens[code];
+
+  // Fetch Room Data (Polling)
+  const fetchRoom = useCallback(async (silent = false) => {
+    try {
+      if (!silent) setIsLoading(true);
+      const res = await fetch(`${apiUrl}/api/room/${code}`);
+      if (!res.ok) {
+        if (res.status === 404) {
+          setError("Room has been destroyed or expired");
+          return false;
+        }
+        throw new Error("Failed to fetch room");
+      }
+      const data = await res.json();
+      setRoom(data);
+      
+      // Auto-scroll logic if new message arrived
+      if (messagesEndRef.current && !silent) {
+        messagesEndRef.current.scrollIntoView({ behavior: 'smooth' });
+      }
+      
+      return true;
+    } catch (err) {
+      if (!silent) setError("Failed to connect to room");
+      return false;
+    } finally {
+      setIsLoading(false);
+    }
+  }, [apiUrl, code]);
+
+  useEffect(() => {
+    let interval: any;
+    const init = async () => {
+      const exists = await fetchRoom();
+      if (exists) {
+        if (userToken) setNeedsJoin(false);
+        interval = setInterval(() => {
+          fetchRoom(true);
+        }, 2000);
+      }
+    };
+    init();
+    return () => clearInterval(interval);
+  }, [fetchRoom, userToken]);
+
+  // Mark as read when new messages appear
+  useEffect(() => {
+    if (room && !needsJoin && userToken) {
+      const unread = room.messages?.filter((m: any) => m.sender !== username && (!m.seenBy || !m.seenBy.includes(username)));
+      if (unread?.length > 0) {
+        if (markReadTimeoutRef.current) clearTimeout(markReadTimeoutRef.current);
+        markReadTimeoutRef.current = setTimeout(() => {
+          fetch(`${apiUrl}/api/room/${code}/read`, {
+            method: "POST",
+            headers: { "Authorization": `Bearer ${userToken}` }
+          }).then(() => fetchRoom(true));
+        }, 1000); // Wait 1s before marking read to avoid spamming
+      }
+    }
+  }, [room, needsJoin, userToken, code, apiUrl, username, fetchRoom]);
+
+  const handleJoin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    try {
+      const formData = new FormData();
+      formData.append("username", username);
+      formData.append("avatar", avatar);
+      if (password) formData.append("password", password);
+
+      const res = await fetch(`${apiUrl}/api/room/${code}/join`, {
+        method: "POST",
+        body: formData
+      });
+      const data = await res.json();
+      
+      if (!res.ok) throw new Error(data.error || "Failed to join");
+      
+      addRoomToken(code, data.token);
+      setNeedsJoin(false);
+      fetchRoom(true);
+    } catch (err: any) {
+      setError(err.message);
+    }
+  };
+
+  const handleTyping = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setChatMessage(e.target.value);
+    if (!isTyping) {
+      setIsTyping(true);
+      fetch(`${apiUrl}/api/room/${code}/typing`, {
+        method: "POST",
+        headers: { "Authorization": `Bearer ${userToken}`, "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ isTyping: 'true' })
+      });
+    }
+    
+    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+    typingTimeoutRef.current = setTimeout(() => {
+      setIsTyping(false);
+      fetch(`${apiUrl}/api/room/${code}/typing`, {
+        method: "POST",
+        headers: { "Authorization": `Bearer ${userToken}`, "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ isTyping: 'false' })
+      });
+    }, 2000);
+  };
+
+  const handleSendMessage = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!chatMessage.trim()) return;
+    
+    try {
+      const formData = new FormData();
+      formData.append("type", "text");
+      formData.append("content", chatMessage);
+      if (replyTo) formData.append("replyTo", replyTo.id);
+      
+      await fetch(`${apiUrl}/api/room/${code}/message`, {
+        method: "POST",
+        headers: { "Authorization": `Bearer ${userToken}` },
+        body: formData
+      });
+      setChatMessage("");
+      setReplyTo(null);
+      if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+      fetchRoom(true);
+      setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 100);
+    } catch (err) {
+      console.error("Failed to send message", err);
+    }
+  };
+
+  const deleteMessage = async (id: string) => {
+    try {
+      await fetch(`${apiUrl}/api/room/${code}/message/${id}`, {
+        method: "DELETE",
+        headers: { "Authorization": `Bearer ${userToken}` }
+      });
+      fetchRoom(true);
+    } catch (err) {
+      alert("Failed to delete message");
+    }
+  };
+
+  const startRecording = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mediaRecorder = new MediaRecorder(stream);
+      mediaRecorderRef.current = mediaRecorder;
+      audioChunksRef.current = [];
+
+      mediaRecorder.ondataavailable = (e) => {
+        if (e.data.size > 0) audioChunksRef.current.push(e.data);
+      };
+
+      mediaRecorder.onstop = async () => {
+        const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
+        const uploadData = new FormData();
+        uploadData.append("file", audioBlob, "voice_message.webm");
+        
+        const upRes = await fetch(`${apiUrl}/api/upload`, { method: "POST", body: uploadData });
+        if (upRes.ok) {
+           const { code: audioCode } = await upRes.json();
+           const msgData = new FormData();
+           msgData.append("type", "voice");
+           msgData.append("content", audioCode);
+           if (replyTo) msgData.append("replyTo", replyTo.id);
+           await fetch(`${apiUrl}/api/room/${code}/message`, {
+              method: "POST",
+              headers: { "Authorization": `Bearer ${userToken}` },
+              body: msgData
+           });
+           setReplyTo(null);
+           fetchRoom(true);
+        }
+      };
+
+      mediaRecorder.start();
+      setIsRecording(true);
+    } catch (err) {
+      alert("Microphone access denied or unavailable.");
+    }
+  };
+
+  const stopRecording = () => {
+    if (mediaRecorderRef.current && isRecording) {
+      mediaRecorderRef.current.stop();
+      mediaRecorderRef.current.stream.getTracks().forEach(t => t.stop());
+      setIsRecording(false);
+    }
+  };
+
+  const destroyRoom = async () => {
+    if (!confirm("Are you sure you want to destroy this room? This cannot be undone.")) return;
+    try {
+      await fetch(`${apiUrl}/api/room/${code}`, {
+        method: "DELETE",
+        headers: { "Authorization": `Bearer ${adminTokens[code]}` }
+      });
+      router.push('/room');
+    } catch (err) {
+      alert("Failed to destroy room");
+    }
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!e.target.files?.length) return;
+    const file = e.target.files[0];
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      formData.append("roomId", code);
+      const res = await fetch(`${apiUrl}/api/upload`, { method: "POST", body: formData });
+      if (res.ok) {
+        const { code: fCode } = await res.json();
+        const msgData = new FormData();
+        msgData.append("type", "file");
+        msgData.append("content", JSON.stringify({ code: fCode, name: file.name, type: file.type }));
+        await fetch(`${apiUrl}/api/room/${code}/message`, {
+           method: "POST",
+           headers: { "Authorization": `Bearer ${userToken}` },
+           body: msgData
+        });
+        fetchRoom(true);
+      }
+    } catch (err) {
+      alert("Failed to upload file");
+    }
+  };
+
+  if (isLoading && !room) return <div className="min-h-screen flex items-center justify-center font-mono">CONNECTING TO SECURE SOCKET...</div>;
+
+  if (error && !room) return (
+    <div className="min-h-screen flex flex-col items-center justify-center text-center p-4">
+      <div className="w-20 h-20 rounded-2xl bg-brand/10 text-brand flex items-center justify-center mb-6 shadow-[0_0_15px_rgba(0,255,65,0.4)]">
+        <X className="w-10 h-10" />
+      </div>
+      <h1 className="text-3xl font-black uppercase mb-4 text-brand">{error}</h1>
+      <button onClick={() => router.push('/room')} className="px-6 py-3 rounded-xl bg-brand text-black font-bold">TERMINATE CONNECTION</button>
+    </div>
+  );
+
+  if (needsJoin) return (
+    <div className="min-h-screen flex items-center justify-center p-4 relative">
+       <div className="absolute inset-0 bg-[url('/bg-modern.png')] bg-cover bg-center opacity-10 pointer-events-none mix-blend-screen" />
+       <div className="glass p-10 rounded-[2rem] shadow-2xl relative w-full max-w-md text-center">
+          <div className="absolute top-0 left-1/2 -translate-x-1/2 w-1/2 h-[1px] bg-gradient-to-r from-transparent via-brand to-transparent opacity-50" />
+          <h2 className="text-4xl font-bold tracking-tight mb-2">Access <span className="text-gradient">{code}</span></h2>
+          <p className="text-sm font-medium text-foreground/60 mb-8 uppercase tracking-widest">Secure Identity</p>
+          
+          <form onSubmit={handleJoin} className="space-y-4">
+             <div className="flex justify-center gap-2 mb-4">
+               {['😎','🤖','👻','👽','🦊'].map(a => (
+               <button type="button" onClick={() => setAvatar(a)} className={`w-14 h-14 text-2xl flex items-center justify-center rounded-2xl border transition-all duration-300 ${avatar === a ? 'border-brand bg-brand/10 shadow-lg' : 'border-border opacity-50 hover:opacity-100 hover:border-border/80'}`}>
+                   {a}
+                 </button>
+               ))}
+             </div>
+             <input type="text" placeholder="CODENAME" value={username} onChange={e => setUsername(e.target.value)} required className="w-full p-4 rounded-xl bg-black/50 border border-border focus:border-brand outline-none text-center font-mono tracking-widest transition-all" />
+             {room?.password && (
+               <input type="password" placeholder="DECRYPTION KEY" value={password} onChange={e => setPassword(e.target.value)} required className="w-full p-4 rounded-xl bg-black/50 border border-border focus:border-brand outline-none text-center font-mono tracking-widest transition-all" />
+             )}
+             {error && <p className="text-red-400 text-sm font-semibold">{error}</p>}
+             <button type="submit" className="w-full py-4 mt-4 rounded-xl bg-foreground text-background font-bold tracking-widest hover:bg-white hover:scale-[1.02] active:scale-95 transition-all shadow-lg">Authenticate</button>
+          </form>
+       </div>
+    </div>
+  );
+
+  const timeRemaining = Math.max(0, Math.floor((room.expiresAt - Date.now()) / 1000));
+  const hours = Math.floor(timeRemaining / 3600);
+  const mins = Math.floor((timeRemaining % 3600) / 60);
+  
+  // Only show users who typed recently
+  const typingUsers = Object.keys(room.typingUsers || {}).filter(u => u !== username);
+
+  return (
+    <div className="h-[calc(100vh-73px)] flex flex-col bg-background font-mono">
+      <header className="px-8 py-4 flex items-center justify-between border-b border-border bg-background/80 backdrop-blur-md">
+        <div className="flex items-center gap-6">
+          <div className="font-bold tracking-widest text-lg text-foreground/80">NODE: <span className="text-gradient">{code}</span></div>
+          <div className="flex items-center gap-2 text-xs font-semibold px-4 py-1.5 border border-brand/30 bg-brand/5 text-brand rounded-full">
+            <Clock size={14} /> T-MINUS {hours}H {mins}M
+          </div>
+        </div>
+        <div className="flex items-center gap-4">
+          <div className="flex items-center gap-2 text-xs font-bold text-foreground/70">
+            <Users size={16} /> {room?.users?.length} CONNECTED
+          </div>
+          {isAdmin && (
+            <button onClick={destroyRoom} className="px-5 py-2 bg-red-500/10 border border-red-500/50 hover:bg-red-500 hover:text-white text-red-500 transition-all text-xs font-bold tracking-wider rounded-lg flex items-center gap-2 uppercase">
+              <Trash2 size={14} /> Destruct
+            </button>
+          )}
+        </div>
+      </header>
+
+      <main className="flex-1 flex overflow-hidden">
+        
+        {/* Chat Section */}
+        <section className="flex-1 flex flex-col border-r border-border bg-[url('/bg-modern.png')] bg-cover bg-center relative">
+          <div className="absolute inset-0 bg-background/95 backdrop-blur-sm -z-10" />
+          <div className="flex-1 overflow-y-auto p-6 space-y-6">
+            {room?.messages?.map((msg: any) => {
+              const isMe = msg.sender === username;
+              const isDeleted = msg.deleted;
+              const replyObj = msg.replyTo ? room.messages.find((m: any) => m.id === msg.replyTo) : null;
+              
+              // Determine Read Receipt Status
+              const totalUsers = room.users.length;
+              const seenCount = msg.seenBy?.length || 0;
+              const isReadByAll = seenCount >= totalUsers && totalUsers > 1;
+
+              return (
+                <div key={msg.id} className={`flex flex-col group ${msg.type === 'system' ? 'items-center text-xs text-brand/50 uppercase' : (isMe ? 'items-end' : 'items-start')}`}>
+                  {msg.type === 'system' ? (
+                    <div className="px-3 py-1 border border-border bg-black rounded">{msg.content}</div>
+                  ) : (
+                    <>
+                      {!isMe && <span className="text-xs text-foreground/50 mb-1 ml-1">{msg.avatar} {msg.sender}</span>}
+                      
+                      <div className="flex items-center gap-2 max-w-[85%]">
+                        {isMe && !isDeleted && (
+                          <button onClick={() => deleteMessage(msg.id)} className="opacity-0 group-hover:opacity-100 text-brand/40 hover:text-brand transition-opacity">
+                            <Trash2 size={16} />
+                          </button>
+                        )}
+                        {!isMe && !isDeleted && (
+                           <button onClick={() => setReplyTo(msg)} className="opacity-0 group-hover:opacity-100 text-brand/40 hover:text-brand transition-opacity">
+                             <Reply size={16} />
+                           </button>
+                        )}
+                        
+                        <div className={`relative flex flex-col rounded-lg px-4 py-2 text-sm ${isDeleted ? 'border border-dashed border-brand/50 text-brand/50 italic' : (isMe ? 'bg-brand/10 border border-brand/30 text-brand' : 'bg-black border border-border text-foreground')}`}>
+                          
+                          {/* Replied To Context */}
+                          {replyObj && !isDeleted && (
+                            <div className="mb-2 p-2 bg-black/40 border-l-2 border-brand rounded text-xs opacity-70">
+                              <span className="font-bold text-brand">{replyObj.sender}</span>
+                              <p className="truncate">{replyObj.type === 'text' ? replyObj.content : `[${replyObj.type.toUpperCase()}]`}</p>
+                            </div>
+                          )}
+
+                          {msg.type === 'text' && <p className="break-words">{msg.content}</p>}
+                          {msg.type === 'voice' && !isDeleted && (
+                            <div className="flex items-center gap-2">
+                              <Mic size={16} />
+                              <audio controls src={`${apiUrl}/api/download/${msg.content}`} className="h-8 max-w-[200px]" />
+                            </div>
+                          )}
+                          {msg.type === 'file' && !isDeleted && (
+                            <div className="flex items-center gap-3 bg-black/50 p-2 rounded">
+                              <FileText size={16} />
+                              <a href={`${apiUrl}/api/download/${JSON.parse(msg.content).code}`} download={JSON.parse(msg.content).name} className="underline hover:text-white transition-colors">
+                                {JSON.parse(msg.content).name}
+                              </a>
+                            </div>
+                          )}
+                          
+                          {/* Read Receipts */}
+                          {isMe && !isDeleted && (
+                            <div className="absolute bottom-1 right-2 flex items-center justify-end w-full translate-y-[120%]">
+                              {isReadByAll ? (
+                                <CheckCheck size={14} className="text-brand shadow-brand drop-shadow-[0_0_2px_rgba(0,255,65,0.8)]" />
+                              ) : (
+                                <Check size={14} className="text-brand/40" />
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
+              );
+            })}
+            
+            {/* Typing Indicator */}
+            {typingUsers.length > 0 && (
+              <div className="flex items-center gap-2 text-brand/60 text-xs italic">
+                <span className="flex gap-1">
+                  <span className="animate-bounce">.</span><span className="animate-bounce" style={{animationDelay: '0.1s'}}>.</span><span className="animate-bounce" style={{animationDelay: '0.2s'}}>.</span>
+                </span>
+                {typingUsers.join(', ')} {typingUsers.length > 1 ? 'are' : 'is'} typing
+              </div>
+            )}
+            
+            <div ref={messagesEndRef} className="h-4" />
+          </div>
+
+          <div className="p-4 border-t border-border bg-black relative flex flex-col">
+            {/* Reply Preview */}
+            {replyTo && (
+              <div className="flex items-center justify-between bg-brand/10 border-l-2 border-brand p-2 mb-2 rounded text-xs text-brand">
+                <div className="flex items-center gap-2">
+                  <CornerDownRight size={14} />
+                  <span>Replying to <b>{replyTo.sender}</b></span>
+                </div>
+                <button onClick={() => setReplyTo(null)} className="hover:text-white"><X size={14}/></button>
+              </div>
+            )}
+
+            <form onSubmit={handleSendMessage} className="flex gap-2">
+              <input type="text" placeholder="TERMINAL INPUT..." value={chatMessage} onChange={handleTyping} className="flex-1 px-4 py-3 rounded bg-[#050505] border border-border focus:border-brand outline-none placeholder:text-foreground/20 text-sm" />
+              {isRecording ? (
+                <button type="button" onClick={stopRecording} className="p-3 bg-red-500/20 text-red-500 border border-red-500 rounded animate-pulse"><Square size={20}/></button>
+              ) : (
+                <button type="button" onClick={startRecording} className="p-3 bg-brand/10 text-brand border border-brand/30 rounded hover:bg-brand/20"><Mic size={20}/></button>
+              )}
+              <button type="submit" disabled={!chatMessage.trim()} className="p-3 bg-brand text-black rounded disabled:opacity-50 hover:bg-brand-hover font-bold"><Send size={20}/></button>
+            </form>
+          </div>
+        </section>
+
+        {/* Media/Files Section */}
+        <section className="w-80 hidden lg:flex flex-col bg-black">
+          <div className="p-4 border-b border-border text-brand font-black uppercase tracking-widest text-sm flex justify-between items-center shadow-[0_4px_10px_rgba(0,0,0,0.5)] z-10">
+            Datacenter
+            <label className="cursor-pointer bg-brand/10 hover:bg-brand hover:text-black transition-colors px-2 py-1 rounded border border-brand text-xs flex items-center gap-1">
+               <Upload size={12}/> SEND
+               <input type="file" className="hidden" onChange={handleFileUpload} />
+            </label>
+          </div>
+          <div className="flex-1 overflow-y-auto p-4 space-y-2">
+             {room?.files?.length === 0 && <p className="text-xs text-foreground/40 text-center mt-10 uppercase">No Data Uploaded</p>}
+             {room?.files?.map((f: any, i: number) => (
+               <div key={i} className="flex flex-col p-3 bg-[#050505] border border-border rounded-lg gap-2 group hover:border-brand/50 transition-colors">
+                 <div className="truncate text-xs flex items-center gap-2">
+                   <ImageIcon size={14} className="text-brand shrink-0"/> 
+                   <span className="truncate">{f.name}</span>
+                 </div>
+                 <a href={`${apiUrl}/api/download/${f.code}`} download={f.name} className="w-full py-1 text-center bg-brand/10 text-brand text-xs font-bold rounded opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-1">
+                   <Download size={12}/> DOWNLOAD
+                 </a>
+               </div>
+             ))}
+          </div>
+        </section>
+
+      </main>
+    </div>
+  );
+}
