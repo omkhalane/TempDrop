@@ -1,0 +1,13 @@
+.git
+.github
+node_modules
+.next
+out
+.wrangler
+.env
+.env.*
+.dev.vars
+.dev.vars.*
+wrangler.infrastructure.jsonc
+npm-audit.json
+*.log
