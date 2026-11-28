@@ -1,3 +1,4 @@
+import {QuotaLedger,operationCost,quotaCookie,cookieHeader,quotaHeaders} from "./quota.mjs";
 const MAX_BYTES = 8 * 1024 * 1024;
 const MAX_ROOM_BYTES = 16 * 1024 * 1024;
 const LIMITS = {transferBytes:MAX_BYTES,filesPerTransfer:10,roomBytes:MAX_ROOM_BYTES,roomAttachments:20,roomMembers:12,roomMessages:100,messageCharacters:2000,textCharacters:100000,passwordCharacters:128,transferSeconds:[300,600,1800,3600,43200,86400],roomMinutes:[60,360,1440],createPerMinute:6,apiPerMinute:100,workerRequestsPerDay:100000};
@@ -54,15 +55,25 @@ export default {
     if (path[1] === "health" && req.method === "GET") return json({ok:true,storage:"durable-objects",maxBytes:MAX_BYTES});
     try {
       const ip = req.headers.get("CF-Connecting-IP") || "local";
-      const creating = req.method === "POST" && ((path[1] === "upload") || (path[1] === "room" && path.length === 2) || (path[1] === "direct" && path.length === 2) || path[1] === "request");
-      if (!(await (creating ? env.CREATE_LIMIT : env.API_LIMIT).limit({key:ip})).success) return fail("Rate limit reached; retry later",429);
+      const viewing=req.method==="GET"&&path.length===2&&["status","quota"].includes(path[1]);
+      const requestWrite=req.method==="POST"&&path[1]==="request"&&(path.length===2||path[3]==="submit");
+      const creating=req.method==="POST"&&(path[1]==="upload"||(path[1]==="room"&&path.length===2)||(path[1]==="direct"&&path.length===2)||requestWrite);
+      const bucket=viewing?"status":requestWrite?"request":creating?"create":"api";
+      if(!(await (creating?env.CREATE_LIMIT:env.API_LIMIT).limit({key:bucket+":"+ip})).success)return Response.json({error:"Too many requests. Retry in one minute.",scope:"burst",retryAfter:60},{status:429,headers:{"Cache-Control":"no-store","Retry-After":"60","X-RateLimit-Scope":"burst"}});
+      const ledger=await env.DROPS.get(env.DROPS.idFromName("tempdrop-quota-v1")).fetch(new Request(new URL("/quota",url),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({ip,cookie:quotaCookie(req),cost:viewing?0:operationCost(path,req.method)})}));
+      if(!ledger.ok)throw Error("Quota ledger unavailable");
+      const {view,issued}=await ledger.json();if(!view||typeof view.allowed!=="boolean")throw Error("Quota ledger unavailable");
+      const finish=response=>{if(response.status===101)return response;const headers=new Headers(response.headers);for(const [k,v] of Object.entries(quotaHeaders(view)))headers.set(k,v);if(issued)headers.append("Set-Cookie",cookieHeader(issued,url.protocol==="https:"));headers.set("Cache-Control","no-store");return new Response(response.body,{status:response.status,statusText:response.statusText,headers});};
+      if(viewing&&path[1]==="quota")return finish(json({quota:view}));
+      if(!view.allowed){const retryAfter=Math.max(1,Math.ceil((view.resetAt-Date.now())/1000));return finish(Response.json({error:view.scope==="system"?"TempDrop system quota exhausted. Services are paused until the reset.":"Your anonymous device or network quota is exhausted. Try again after the reset.",scope:view.scope,retryAfter,resetAt:view.resetAt,quota:view},{status:429,headers:{"Retry-After":String(retryAfter)}}));}
       if (path[1] === "status" && path.length === 2 && req.method === "GET") {
         const start=Date.now();
+        if(view.systemPaused)return finish(json({ok:false,paused:true,quota:view,apiCheckedAt:Date.now(),checks:{api:true,rateLimit:true},limits:LIMITS},503));
         try {
           const response=await env.DROPS.get(env.DROPS.idFromName("tempdrop-status-v1")).fetch(new Request(new URL("/probe",url)));
           const probe=await response.json();
-          return json({ok:response.ok&&probe.ok,checkedAt:probe.checkedAt,apiCheckedAt:Date.now(),latencyMs:Date.now()-start,checks:{api:true,rateLimit:true,...probe.checks},limits:LIMITS},response.ok&&probe.ok?200:503);
-        } catch { return json({ok:false,apiCheckedAt:Date.now(),latencyMs:Date.now()-start,checks:{api:true,rateLimit:true,storageRead:false,storageWrite:false,alarm:null},limits:LIMITS},503); }
+          return finish(json({ok:response.ok&&probe.ok,quota:view,checkedAt:probe.checkedAt,apiCheckedAt:Date.now(),latencyMs:Date.now()-start,checks:{api:true,rateLimit:true,...probe.checks},limits:LIMITS},response.ok&&probe.ok?200:503));
+        } catch { return finish(json({ok:false,quota:view,apiCheckedAt:Date.now(),latencyMs:Date.now()-start,checks:{api:true,rateLimit:true,storageRead:false,storageWrite:false,alarm:null},limits:LIMITS},503)); }
       }
       let code, action;
       if (path[1] === "transfer" && path.length === 3 && ["GET","DELETE"].includes(req.method)) {code=path[2];action=req.method==="GET"?"/transfer-info":"/revoke-transfer";}
@@ -87,13 +98,13 @@ export default {
       const target=new URL(action,url);
       target.search=url.search;
       target.searchParams.set("objectCode",code);
-      return await env.DROPS.get(env.DROPS.idFromName(code)).fetch(new Request(target,req));
+      return finish(await env.DROPS.get(env.DROPS.idFromName(code)).fetch(new Request(target,req)));
     } catch { return fail("Service temporarily unavailable or free quota reached",503); }
   }
 };
 export class Drop {
-  constructor(ctx) {
-    this.ctx=ctx;
+  constructor(ctx,env) {
+    this.ctx=ctx;this.env=env;
     this.sql=ctx.storage.sql;
     this.sql.exec("CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY, data TEXT NOT NULL)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS chunks (file TEXT NOT NULL, part INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(file,part))");
@@ -107,7 +118,7 @@ export class Drop {
   webSocketClose(ws){try{ws.close(1000,"Closed");}catch{}this.notifyRoom();}
   webSocketError(ws){try{ws.close(1011,"Connection error");}catch{}this.notifyRoom();}
   async fetch(req) {
-    try { const response=await this.handle(req);const path=new URL(req.url).pathname;if(response.ok&&req.method!=="GET"&&(path.startsWith("/room")||path==="/attachment"))this.notifyRoom();return response; } catch(e) {
+    try { if(new URL(req.url).pathname==="/quota"&&req.method==="POST"){this.quota??=new QuotaLedger(this.ctx,this.env);return await this.quota.handle(req);} const response=await this.handle(req);const path=new URL(req.url).pathname;if(response.ok&&req.method!=="GET"&&(path.startsWith("/room")||path==="/attachment"))this.notifyRoom();return response; } catch(e) {
       if (e instanceof Error && /Upload exceeds|Missing form body/.test(e.message)) return fail(e.message,413);
       if(e instanceof SyntaxError || e instanceof TypeError || (e instanceof Error && /Invalid encryption metadata/.test(e.message)))return fail("Invalid request or encryption metadata",400);
       return fail("Request could not be completed",500);

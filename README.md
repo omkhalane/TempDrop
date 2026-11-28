@@ -6,6 +6,10 @@ Temporary file and text sharing and collaborative rooms, without an always-on se
 
 A statically exported Next.js UI and a same-origin Cloudflare Worker API run as one deployment. SQLite-backed Durable Objects hold isolated transfers and rooms, with alarms for expiration cleanup. No external database, R2 bucket, paid VM, or publicly exposed API key is required.
 
+## Application quota and anonymous fair use
+
+Every service API admission is checked atomically against a persistent global ledger, independent signed browser cookie and keyed IP hash. Daily/monthly credit budgets: system 10,000/150,000; browser 600/6,000; network 1,800/18,000. UTC day/month resets. Uploads reserve 64 credits, new sessions 8, other operations 1. Attempts admitted before later failures are charged. Separate per-minute IP burst limits protect creation, file requests, other APIs and status reads. HTTP 429 includes Retry-After and quota headers. When a global budget reaches zero, new server operations stop for everyone, including uploads, downloads, room actions and direct signaling; existing peer-to-peer connections cannot be remotely stopped. Static pages, status, expiry cleanup and health remain available subject to provider limits. Quota ledger failures fail closed. The status dashboard reports application balances, NOT Cloudflare billing telemetry, actual storage usage or provider-wide remaining requests. No raw IP or invasive fingerprint is stored; cookie resets and network changes cannot be treated as strong identity. Provider quotas may be reached earlier due to other traffic and maintenance. Lower caps can be configured using QUOTA_SYSTEM_DAY, QUOTA_SYSTEM_MONTH, QUOTA_DEVICE_DAY, QUOTA_DEVICE_MONTH, QUOTA_NETWORK_DAY and QUOTA_NETWORK_MONTH. Production defaults are hard upper bounds.
+
 ## Features and limits
 
 - Authenticated hibernating WebSockets notify rooms of changes; online presence and reconnect with polling fallback. Mutations remain authenticated HTTP requests.
