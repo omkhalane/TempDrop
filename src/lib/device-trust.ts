@@ -13,3 +13,5 @@ export async function deviceIdentity():Promise<CryptoKeyPair>{const db=await dat
 export type TrustedDevice={fingerprint:string;name:string;favorite?:boolean;autoTrust?:boolean};
 export function trustedDevices():TrustedDevice[]{try{const a=JSON.parse(localStorage.getItem("zerodrop-trusted-devices-v1")||"[]");return Array.isArray(a)?a.filter(x=>x&&typeof x.name==="string"&&x.name.length<=24&&/^[a-f0-9]{64}$/.test(x.fingerprint)).slice(0,20).map(x=>({name:x.name,fingerprint:x.fingerprint,favorite:x.favorite===true,autoTrust:x.autoTrust===true})):[];}catch{return [];}}
 export function saveTrusted(devices:TrustedDevice[]){localStorage.setItem("zerodrop-trusted-devices-v1",JSON.stringify(devices.slice(0,20)));}
+
+export async function resetDeviceIdentity(){const db=await database();try{await new Promise<void>((resolve,reject)=>{const tx=db.transaction("identity","readwrite");tx.objectStore("identity").delete("local");tx.oncomplete=()=>resolve();tx.onerror=()=>reject(Error("Identity reset failed"));tx.onabort=()=>reject(Error("Identity reset aborted"));});localStorage.removeItem("zerodrop-trusted-devices-v1");}finally{db.close();}}
