@@ -1,0 +1,32 @@
+name: Live provider curl diagnostic
+on:
+  push:
+    branches: [diagnostics/provider-live]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  curl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read live provider and security configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=https://tempdrop.om-khalane-dev.workers.dev
+          curl -fsS --max-time 15 "$base/api/health" | jq .
+          curl -fsS --max-time 15 "$base/api/security" | jq '{state,verified}'
+          for i in {1..12}; do
+            echo "Attempt $i $(date -u +%FT%TZ)"
+            if curl -fsS --max-time 15 "$base/api/provider" -o /tmp/provider.json; then
+              jq '{state,checkedAt,day,month,metrics,diagnostics}' /tmp/provider.json
+              if jq -e '.state == "available" and (.metrics | length == 6 and all(.[]; type == "number"))' /tmp/provider.json >/dev/null; then
+                echo "All six live provider metrics verified."
+                exit 0
+              fi
+            fi
+            if [[ "$i" != 12 ]]; then sleep 15; fi
+          done
+          echo "::error::Live provider metrics are not all available"
+          exit 1
