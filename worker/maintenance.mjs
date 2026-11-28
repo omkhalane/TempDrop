@@ -22,3 +22,10 @@ export async function performMaintenance(env,bucket=bucketNow()){
 }
 export async function runMaintenance(env){const bucket=bucketNow();try{if(env.OPERATIONS_QUEUE){await env.OPERATIONS_QUEUE.send({bucket});return;}if(env.OPERATIONS_WORKFLOW){await env.OPERATIONS_WORKFLOW.create({id:"maintenance-"+bucket,params:{bucket}});return;}}catch{/* limited fallback, no user content */}try{await performMaintenance(env,bucket);}catch{if(env.OPERATIONS_LOGS==="true")console.log('{"event":"maintenance_unavailable"}');}}
 export async function consumeMaintenance(batch,env){for(const message of batch.messages){const bucket=message.body?.bucket;if(!Number.isSafeInteger(bucket)||bucket%INTERVAL!==0||bucket<bucketNow()-86400000||bucket>bucketNow()){message.ack();continue;}try{await performMaintenance(env,bucket);message.ack();}catch{message.retry({delaySeconds:60});}}}
+
+export async function maintenanceHistory(env){
+ const result={cached:null,database:null};const valid=x=>x&&x.event==="maintenance"&&Number.isSafeInteger(x.bucket)&&x.bucket>=bucketNow()-86400000&&x.bucket<=bucketNow()&&Number.isSafeInteger(x.checked)&&x.checked>=0&&x.checked<=8&&Number.isSafeInteger(x.failed)&&x.failed>=0&&x.failed<=8&&[true,false,null].includes(x.probeOk);
+ if(env.OPERATIONS_KV)try{const x=await env.OPERATIONS_KV.get("last-maintenance",{type:"json",cacheTtl:60});if(valid(x))result.cached={bucket:x.bucket,checked:x.checked,failed:x.failed,probeOk:x.probeOk};}catch{}
+ if(env.OPERATIONS_DB)try{const r=await env.OPERATIONS_DB.prepare("SELECT bucket,checked,failed,probe_ok FROM maintenance_runs WHERE bucket>=? ORDER BY bucket DESC LIMIT 96").bind(bucketNow()-7*86400000).all();result.database=(r.results||[]).map(x=>({event:"maintenance",bucket:x.bucket,checked:x.checked,failed:x.failed,probeOk:x.probe_ok===null?null:x.probe_ok===1})).filter(valid).map(({bucket,checked,failed,probeOk})=>({bucket,checked,failed,probeOk}));}catch{}
+ return result;
+}
