@@ -121,6 +121,7 @@ jobs:
           TEST_URL=http://127.0.0.1:8792 node tests/private-browser.mjs
           TEST_URL=http://127.0.0.1:8792 node --test tests/sdk.test.mjs
           TEST_URL=http://127.0.0.1:8792 node tests/stream-browser.mjs
+          TEST_URL=http://127.0.0.1:8792 node tests/stream-resume-browser.mjs
           TEST_URL=http://127.0.0.1:8792 node tests/call-browser.mjs
           TEST_URL=http://127.0.0.1:8792 node tests/productivity-browser.mjs
       - uses: actions/upload-artifact@v4
