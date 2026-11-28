@@ -105,3 +105,9 @@ Cloudflare Workers Free currently provides 100,000 Worker requests/day and suppo
 Browser smoke tests run against a separately started local Worker, including keyboard navigation, file and text sharing, revocation and status. Automated accessibility checks are not a substitute for a manual assistive-technology audit.
 
 The GitHub Actions workflow builds the exported frontend and runs API integration tests against a local Wrangler instance. Production deployment requires an authorized Cloudflare account.
+
+## Strict free infrastructure safeguards
+
+No payment method, subscription upgrade or billable storage/relay activation is required or permitted. A global rolling 48-hour upload reservation budget defaults to 256 MiB (operator can lower `STORAGE_RESERVATION_BYTES`). Reservations are conservative, are not refunded early, and include failed writes. They exclude isolated status probes. This is not physical database consumption and cannot prove delayed expiration cleanup. `/api/operations` reports the reservation budget and seven-day observed synthetic health samples. A 15-minute cron runs the existing isolated probe when not paused; missing samples are not counted as successful uptime. No third-party telemetry, user content or credentials are recorded in health history.
+
+Local Media Lab includes center crop and rotation, local audio trimming, normalization, mono conversion and PCM WAV export, and read-only ZIP32 directory inspection. No cloud upload; codec and device limits apply.

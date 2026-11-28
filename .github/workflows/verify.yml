@@ -24,7 +24,7 @@ jobs:
           name: dependency-audit
           path: npm-audit.json
       - run: npm run build
-      - run: node --experimental-strip-types --test tests/stream-unit.test.mjs tests/call-unit.test.mjs tests/provider-allowance.test.mjs tests/share-tools.test.mjs
+      - run: node --experimental-strip-types --test tests/stream-unit.test.mjs tests/call-unit.test.mjs tests/provider-allowance.test.mjs tests/share-tools.test.mjs tests/local-media.test.mjs
       - name: Start local Worker and run API integration tests
         shell: bash
         run: |
@@ -75,6 +75,15 @@ jobs:
             sleep 2
           done
           jq -e '.ok == true and .calls == 7' /tmp/zerodrop-runtime.json
+          kill "$pid" 2>/dev/null || true
+          npx --yes wrangler@4 dev --port 8796 --persist-to /tmp/zerodrop-operations --var STORAGE_RESERVATION_BYTES:1024 > /tmp/zerodrop-operations.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; cat /tmp/zerodrop-operations.log' EXIT
+          for i in {1..60}; do
+            if curl --fail --silent http://127.0.0.1:8796/api/health; then break; fi
+            sleep 2
+          done
+          OPERATIONS_TEST_URL=http://127.0.0.1:8796 node --test tests/operations.test.mjs
   browser:
     runs-on: ubuntu-latest
     timeout-minutes: 15
