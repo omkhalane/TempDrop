@@ -37,3 +37,6 @@ No optional binding is required for deployment. Both keys in each pair activate 
 
 ### Analytics troubleshooting
 The provider endpoint queries each dataset and time window separately. It returns only fixed diagnostic categories such as authentication, permissions, dataset_access, range_limit, no_data, timeout and query_error; raw upstream errors and tokens are never exposed. Check `/api/provider` and `/status` after deployment. A 401/authentication result requires checking the active token; permissions requires Account Analytics Read scoped to the same account; dataset/range failures may be provider plan restrictions. Do not upgrade the plan merely to enable optional telemetry. Missing samples remain null, not zero. Failed and partial snapshots are cached for two minutes, successful snapshots for ten minutes.
+
+### Free-tier reference denominators
+The provider dashboard shows measured requests against the published 100,000/day account Workers and 100,000/day account Durable Objects Free allowances. The individual ZeroDrop Worker shares the account limit, not a separate quota. Monthly denominators are calendar-day reference capacities only (not an official monthly quota or rollover); remaining daily headroom is an estimate. Provider analytics may be sampled or delayed. No admission or billing logic is changed.
