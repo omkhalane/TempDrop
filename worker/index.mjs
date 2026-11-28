@@ -49,7 +49,7 @@ async function boundedForm(req) {
 }
 const asFiles = form => form.getAll("file").filter(f=>f instanceof File);
 export default {
-  async scheduled(_event,env){if(env.TEMPDROP_PAUSED==="true")return;const res=await env.DROPS.get(env.DROPS.idFromName("tempdrop-status-v1")).fetch("https://internal.invalid/probe");await res.arrayBuffer();},
+  async scheduled(_event,env){const budget=env.DROPS.get(env.DROPS.idFromName("zerodrop-storage-v1"));const tasks=[budget.fetch("https://internal.invalid/storage-reconcile",{method:"POST"}).then(r=>r.arrayBuffer())];if(env.TEMPDROP_PAUSED!=="true")tasks.push(env.DROPS.get(env.DROPS.idFromName("tempdrop-status-v1")).fetch("https://internal.invalid/probe").then(r=>r.arrayBuffer()));await Promise.allSettled(tasks);},
   async fetch(req, env) {
     const url = new URL(req.url), path = url.pathname.split("/").filter(Boolean);
     if (url.pathname === "/receive" || url.pathname === "/receive/") return Response.redirect(new URL("/?"+url.searchParams,url),302);
@@ -144,7 +144,7 @@ export class Drop {
   webSocketClose(ws){try{ws.close(1000,"Closed");}catch{}this.notifyRoom();}
   webSocketError(ws){try{ws.close(1011,"Connection error");}catch{}this.notifyRoom();}
   async fetch(req) {
-    try { const internalPath=new URL(req.url).pathname;if(internalPath==="/storage-budget"){this.storageBudget??=new StorageBudget(this.ctx,this.env);return await this.storageBudget.handle(req);}if(internalPath==="/probe-history"&&req.method==="GET"){this.history??=new ProbeHistory(this.sql);return json(this.history.view());} if(new URL(req.url).pathname==="/provider-usage"&&req.method==="GET"){this.provider??=new ProviderCache(this.ctx.storage,this.env);return json(await this.provider.get());} if(new URL(req.url).pathname==="/quota"&&req.method==="POST"){this.quota??=new QuotaLedger(this.ctx,this.env);return await this.quota.handle(req);} const response=await this.handle(req);const path=new URL(req.url).pathname;if(response.ok&&req.method!=="GET"&&(path.startsWith("/room")||path==="/attachment"))this.notifyRoom();return response; } catch(e) {
+    try { const internalPath=new URL(req.url).pathname;if(internalPath==="/storage-sample"&&req.method==="GET"){const s=this.load(),payload=Number(this.sql.exec("SELECT COALESCE(SUM(length(data)),0) AS bytes FROM chunks").toArray()[0].bytes),size=this.sql.databaseSize;return json({payload,physical:Number.isSafeInteger(size)&&size>=0?size:null,expired:!!s&&s.expiresAt<=Date.now()});}if(internalPath==="/storage-reconcile"&&req.method==="POST"){this.storageBudget??=new StorageBudget(this.ctx,this.env);return json(await this.storageBudget.reconcile());}if(internalPath==="/storage-budget"){this.storageBudget??=new StorageBudget(this.ctx,this.env);return await this.storageBudget.handle(req);}if(internalPath==="/probe-history"&&req.method==="GET"){this.history??=new ProbeHistory(this.sql);return json(this.history.view());} if(new URL(req.url).pathname==="/provider-usage"&&req.method==="GET"){this.provider??=new ProviderCache(this.ctx.storage,this.env);return json(await this.provider.get());} if(new URL(req.url).pathname==="/quota"&&req.method==="POST"){this.quota??=new QuotaLedger(this.ctx,this.env);return await this.quota.handle(req);} const response=await this.handle(req);const path=new URL(req.url).pathname;if(response.ok&&req.method!=="GET"&&(path.startsWith("/room")||path==="/attachment"))this.notifyRoom();return response; } catch(e) {
       if (e instanceof Error && /Upload exceeds|Missing form body/.test(e.message)) return fail(e.message,413);
       if(e instanceof SyntaxError || e instanceof TypeError || (e instanceof Error && /Invalid encryption metadata/.test(e.message)))return fail("Invalid request or encryption metadata",400);
       return fail("Request could not be completed",500);
@@ -163,7 +163,7 @@ export class Drop {
     }
     return entries;
   }
-  async reserveStorage(entries){if(!entries.length||this.ctx.id.toString()===this.env.DROPS.idFromName("tempdrop-status-v1").toString())return null;try{const r=await this.env.DROPS.get(this.env.DROPS.idFromName("zerodrop-storage-v1")).fetch("https://internal.invalid/storage-budget",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:random(),bytes:entries.reduce((n,e)=>n+e.size,0)})});if(r.status===429)return fail("Temporary upload storage budget reached. Try again later or use Direct Drop.",429,{scope:"storage"});if(!r.ok)return fail("Storage budget unavailable",503);return null;}catch{return fail("Storage budget unavailable",503);}}
+  async reserveStorage(entries){if(!entries.length||this.ctx.id.toString()===this.env.DROPS.idFromName("tempdrop-status-v1").toString())return null;try{const r=await this.env.DROPS.get(this.env.DROPS.idFromName("zerodrop-storage-v1")).fetch("https://internal.invalid/storage-budget",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:random(),objectId:this.ctx.id.toString(),bytes:entries.reduce((n,e)=>n+e.size,0)})});if(r.status===429)return fail("Temporary upload storage budget reached. Try again later or use Direct Drop.",429,{scope:"storage"});if(!r.ok)return fail("Storage budget unavailable",503);return null;}catch{return fail("Storage budget unavailable",503);}}
   storeFiles(entries) {
     return entries.map(({data,...f})=>{
       for(let i=0,p=0;i<data.byteLength;i+=262144,p++) this.sql.exec("INSERT INTO chunks VALUES(?,?,?)",f.id,p,data.slice(i,i+262144));
@@ -340,7 +340,7 @@ export class Drop {
     if(action==="transfer-info"&&method==="GET"){
       if(s.kind!=="transfer")return fail("Not found",404);
       if(!s.adminToken||token(req)!==s.adminToken)return fail("Sender authorization required",403);
-      return json({expiresAt:s.expiresAt,createdAt:s.createdAt||null,storedPayloadBytes:Number(this.sql.exec("SELECT COALESCE(SUM(length(data)),0) AS bytes FROM chunks").toArray()[0].bytes),title:s.title||"",sealed:!!s.sealed,encrypted:!!s.encrypted,passwordProtected:!!s.p,canExtend:!!s.createdAt&&s.createdAt+86400000>s.expiresAt,maxDownloads:s.maxDownloads||0,files:s.files.map((f,i)=>({filename:f.filename,size:f.size,downloads:s.downloads?.[i]||0}))});
+      return json({expiresAt:s.expiresAt,createdAt:s.createdAt||null,storedPayloadBytes:Number(this.sql.exec("SELECT COALESCE(SUM(length(data)),0) AS bytes FROM chunks").toArray()[0].bytes),databaseSizeBytes:Number.isSafeInteger(this.sql.databaseSize)?this.sql.databaseSize:null,title:s.title||"",sealed:!!s.sealed,encrypted:!!s.encrypted,passwordProtected:!!s.p,canExtend:!!s.createdAt&&s.createdAt+86400000>s.expiresAt,maxDownloads:s.maxDownloads||0,files:s.files.map((f,i)=>({filename:f.filename,size:f.size,downloads:s.downloads?.[i]||0}))});
     }
     if(action==="update-transfer"&&method==="PATCH"){
       if(s.kind!=="transfer")return fail("Not found",404);
