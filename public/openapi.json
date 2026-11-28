@@ -1229,6 +1229,86 @@
           }
         }
       }
+    },
+    "/api/status": {
+      "get": {
+        "summary": "Read status information",
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "429": {
+            "description": "Rate limited"
+          },
+          "503": {
+            "description": "Unavailable"
+          }
+        }
+      }
+    },
+    "/api/operations": {
+      "get": {
+        "summary": "Read operations information",
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "429": {
+            "description": "Rate limited"
+          },
+          "503": {
+            "description": "Unavailable"
+          }
+        }
+      }
+    },
+    "/api/provider": {
+      "get": {
+        "summary": "Read provider information",
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "429": {
+            "description": "Rate limited"
+          },
+          "503": {
+            "description": "Unavailable"
+          }
+        }
+      }
+    },
+    "/api/security": {
+      "get": {
+        "summary": "Read security information",
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "429": {
+            "description": "Rate limited"
+          },
+          "503": {
+            "description": "Unavailable"
+          }
+        }
+      }
+    },
+    "/api/health": {
+      "get": {
+        "summary": "Read health information",
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "429": {
+            "description": "Rate limited"
+          },
+          "503": {
+            "description": "Unavailable"
+          }
+        }
+      }
     }
   }
 }

@@ -1,0 +1,7 @@
+"use client";
+import {useEffect,useState} from "react";
+export const languages={en:"English",hi:"हिन्दी",mr:"मराठी",ar:"العربية"} as const;
+type Locale=keyof typeof languages;
+const words=["Workspace","Share","Direct","Stream","Secrets","Private","Rooms","Calls","Capture","Transfers","Requests","Snippets","Media","Share tools","Settings","Status","Tools","Menu","Verify"];
+const dict={hi:["कार्यस्थल","साझा करें","सीधा","स्ट्रीम","गुप्त","निजी","कक्ष","कॉल","रिकॉर्ड","स्थानांतरण","अनुरोध","स्निपेट","मीडिया","साझा उपकरण","सेटिंग्स","स्थिति","उपकरण","मेनू","सत्यापित करें"],mr:["कार्यक्षेत्र","शेअर करा","थेट","स्ट्रीम","गुपिते","खाजगी","खोल्या","कॉल","रेकॉर्ड","हस्तांतरण","विनंत्या","स्निपेट","मीडिया","शेअर साधने","सेटिंग्ज","स्थिती","साधने","मेनू","पडताळा"],ar:["مساحة العمل","مشاركة","مباشر","بث","أسرار","خاص","غرف","مكالمات","تسجيل","نقل","طلبات","مقتطفات","وسائط","أدوات مشاركة","إعدادات","الحالة","أدوات","قائمة","تحقق"]};
+export function useNavLocale(){const [lang,setLang]=useState<Locale>("en");useEffect(()=>{const read=()=>{try{const v=localStorage.getItem("zd-nav-locale");setLang(v&&Object.hasOwn(languages,v)?v as Locale:"en");}catch{}};read();window.addEventListener("zd-preferences",read);window.addEventListener("storage",read);return()=>{window.removeEventListener("zd-preferences",read);window.removeEventListener("storage",read);};},[]);return {lang,dir:lang==="ar"?"rtl" as const:"ltr" as const,t:(s:string)=>lang==="en"?s:dict[lang][words.indexOf(s)]||s};}

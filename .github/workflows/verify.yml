@@ -23,8 +23,10 @@ jobs:
         with:
           name: dependency-audit
           path: npm-audit.json
+      - run: python3 -m py_compile sdk/zerodrop.py
+      - run: node --test tests/developer-unit.test.mjs
       - run: npm run build
-      - run: node --experimental-strip-types --test tests/stream-unit.test.mjs tests/call-unit.test.mjs tests/provider-allowance.test.mjs tests/share-tools.test.mjs tests/local-media.test.mjs
+      - run: node --experimental-strip-types --test tests/stream-unit.test.mjs tests/call-unit.test.mjs tests/provider-allowance.test.mjs tests/share-tools.test.mjs tests/local-media.test.mjs tests/encrypted-room.test.mjs tests/device-trust.test.mjs tests/document-tools.test.mjs
       - name: Start local Worker and run API integration tests
         shell: bash
         run: |
@@ -84,6 +86,15 @@ jobs:
             sleep 2
           done
           OPERATIONS_TEST_URL=http://127.0.0.1:8796 node --test tests/operations.test.mjs
+          kill "$pid" 2>/dev/null || true
+          npx --yes wrangler@4 dev --port 8797 --persist-to /tmp/zerodrop-special-rooms > /tmp/zerodrop-special-rooms.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; cat /tmp/zerodrop-special-rooms.log' EXIT
+          for i in {1..60}; do
+            if curl --fail --silent http://127.0.0.1:8797/api/health; then break; fi
+            sleep 2
+          done
+          TEST_URL=http://127.0.0.1:8797 node --test tests/special-rooms.test.mjs
   browser:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -120,6 +131,7 @@ jobs:
           TEST_URL=http://127.0.0.1:8792 node tests/private-browser.mjs
           TEST_URL=http://127.0.0.1:8792 node --test tests/sdk.test.mjs
           TEST_URL=http://127.0.0.1:8792 node tests/stream-browser.mjs
+          TEST_URL=http://127.0.0.1:8792 node tests/stream-resume-browser.mjs
           TEST_URL=http://127.0.0.1:8792 node tests/call-browser.mjs
           TEST_URL=http://127.0.0.1:8792 node tests/productivity-browser.mjs
       - uses: actions/upload-artifact@v4

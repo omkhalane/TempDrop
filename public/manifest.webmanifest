@@ -43,5 +43,23 @@
         }
       ]
     }
-  }
+  },
+  "shortcuts": [
+    {
+      "name": "Quick Drop",
+      "url": "/"
+    },
+    {
+      "name": "Direct Drop",
+      "url": "/direct"
+    },
+    {
+      "name": "Encrypted rooms",
+      "url": "/encrypted-room"
+    },
+    {
+      "name": "My transfers",
+      "url": "/transfers"
+    }
+  ]
 }

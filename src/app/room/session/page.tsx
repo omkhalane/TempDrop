@@ -66,6 +66,7 @@ export default function RoomWorkspace() {
         throw new Error("Failed to fetch room");
       }
       const data = await res.json();
+      if(data.roomMode&&data.roomMode!=="ordinary"){setRoom(null);setError("This room requires its complete encrypted-room or group-call invitation. Open the original link.");return false;}
       if (silent) setError(previous => previous?.startsWith("Connection unavailable") ? null : previous);
       setRoom(data); setNeedsJoin(!data.authenticated); if (data.username) setUsername(data.username);
       

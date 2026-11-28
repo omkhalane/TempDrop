@@ -13,4 +13,8 @@ export class ZeroDrop{
  async update(code,token,operation,value){const form=new FormData();form.append("operation",operation);form.append("value",String(value));return (await this.call("/api/transfer/"+this.code(code),{method:"PATCH",headers:this.auth(token),body:form})).json();}
  async revoke(code,token){return (await this.call("/api/transfer/"+this.code(code),{method:"DELETE",headers:this.auth(token)})).json();}
  async quota(){return (await this.call("/api/quota")).json();}
+ async status(){return (await this.call("/api/status")).json();}
+ async operations(){return (await this.call("/api/operations")).json();}
+ async provider(){return (await this.call("/api/provider")).json();}
+ async security(){return (await this.call("/api/security")).json();}
 }
