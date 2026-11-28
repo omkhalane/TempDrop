@@ -37,3 +37,44 @@ jobs:
           done
           curl --fail http://127.0.0.1:8787/api/health
           node --test tests/api.test.mjs
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm install --no-save --package-lock=false playwright @axe-core/playwright
+      - run: npx playwright install --with-deps chromium
+      - name: Browser and WCAG automated smoke tests
+        run: |
+          set -euo pipefail
+          npx --yes wrangler@4 dev --port 8788 > /tmp/tempdrop-browser.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; cat /tmp/tempdrop-browser.log' EXIT
+          for i in {1..90}; do
+            if curl --fail --silent http://127.0.0.1:8788/api/health; then break; fi
+            sleep 2
+          done
+          curl --fail http://127.0.0.1:8788/api/health
+          node tests/browser.mjs
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: browser-failure
+          path: browser-failure.png
+  live-readonly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Report production responses without writing user data
+        run: |
+          for route in / /api/health /status /api/status; do
+            echo "=== $route ==="
+            curl --max-time 15 --silent --show-error --location --output /tmp/response --write-out '%{http_code}\n' "https://tempdrop.om-khalane-dev.workers.dev$route" || true
+            if [[ "$route" == /api/* && -f /tmp/response ]]; then head -c 2000 /tmp/response; echo; fi
+          done

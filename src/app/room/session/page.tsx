@@ -27,6 +27,7 @@ export default function RoomWorkspace() {
 
   // Chat State
   const [chatMessage, setChatMessage] = useState("");
+  const sendingRef=useRef(false);
   const [replyTo, setReplyTo] = useState<any | null>(null);
   const [isTyping, setIsTyping] = useState(false);
   
@@ -160,7 +161,8 @@ export default function RoomWorkspace() {
 
   const handleSendMessage = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!chatMessage.trim()) return;
+    if (!chatMessage.trim() || sendingRef.current) return;
+    sendingRef.current=true;
     
     try {
       const formData = new FormData();
@@ -180,8 +182,8 @@ export default function RoomWorkspace() {
       fetchRoom(true);
       setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 100);
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Failed to send message");
-    }
+      setError(err instanceof Error ? err.message : "Failed to send message");
+    } finally { sendingRef.current=false; }
   };
 
   const deleteMessage = async (id: string) => {
@@ -295,7 +297,7 @@ export default function RoomWorkspace() {
     }
   };
 
-  if (isLoading && !room) return <div className="min-h-screen flex items-center justify-center font-mono">Connecting to room…</div>;
+  if (isLoading && !room) return <div className="min-h-[65vh] flex items-center justify-center font-mono">Connecting to room…</div>;
 
   if (error && !room) return (
     <div className="min-h-screen flex flex-col items-center justify-center text-center p-4">
@@ -310,13 +312,13 @@ export default function RoomWorkspace() {
   if (needsJoin) return (
     <div className="min-h-screen flex items-center justify-center p-4 relative">
        <div className="absolute inset-0 bg-[url('/bg-modern.png')] bg-cover bg-center opacity-10 pointer-events-none mix-blend-screen" />
-       <div className="glass p-10 rounded-[2rem] shadow-2xl relative w-full max-w-md text-center">
+       <div className="glass p-4 sm:p-10 rounded-[2rem] shadow-2xl relative w-full max-w-md text-center">
           <div className="absolute top-0 left-1/2 -translate-x-1/2 w-1/2 h-[1px] bg-gradient-to-r from-transparent via-brand to-transparent opacity-50" />
-          <h2 className="text-4xl font-bold tracking-tight mb-2">Access <span className="text-gradient">{code}</span></h2>
-          <p className="text-sm font-medium text-foreground/60 mb-8 uppercase tracking-widest">Secure Identity</p>
+          <h2 className="text-4xl font-bold tracking-tight mb-2">Join room <span className="break-all text-brand text-xl">{code}</span></h2>
+          <p className="text-sm font-medium text-foreground/60 mb-8 uppercase tracking-widest">Choose your display name</p>
           
           <form onSubmit={handleJoin} className="space-y-4">
-             <div className="flex justify-center gap-2 mb-4">
+             <div className="flex flex-wrap justify-center gap-2 mb-4">
                {['😎','🤖','👻','👽','🦊'].map(a => (
                <button key={a} type="button" aria-label={"Avatar "+a} aria-pressed={avatar===a} onClick={() => setAvatar(a)} className={`w-14 h-14 text-2xl flex items-center justify-center rounded-2xl border transition-all duration-300 ${avatar === a ? 'border-brand bg-brand/10 shadow-lg' : 'border-border opacity-50 hover:opacity-100 hover:border-border/80'}`}>
                    {a}
@@ -328,7 +330,7 @@ export default function RoomWorkspace() {
                <input aria-label="Room password" type="password" maxLength={128} placeholder="Room password" value={password} onChange={e => setPassword(e.target.value)} required className="w-full p-4 rounded-xl bg-black/50 border border-border focus:border-brand outline-none text-center font-mono tracking-widest transition-all" />
              )}
              {error && <p className="text-red-400 text-sm font-semibold">{error}</p>}
-             <button type="submit" className="w-full py-4 mt-4 rounded-xl bg-foreground text-background font-bold tracking-widest hover:bg-white hover:scale-[1.02] active:scale-95 transition-all shadow-lg">Authenticate</button>
+             <button type="submit" className="w-full py-4 mt-4 rounded-xl bg-foreground text-background font-bold tracking-widest hover:bg-white hover:scale-[1.02] active:scale-95 transition-all shadow-lg">Join room</button>
           </form>
        </div>
     </div>
@@ -344,14 +346,14 @@ export default function RoomWorkspace() {
   return (
     <div className="min-h-[550px] h-[calc(100dvh-73px)] flex flex-col bg-background font-mono">
       <header className="px-3 md:px-8 py-4 flex flex-wrap gap-2 items-center justify-between border-b border-border bg-background/80 backdrop-blur-md">
-        <div className="flex items-center gap-6">
-          <div className="font-bold tracking-widest text-lg text-foreground/80">NODE: <span className="text-gradient break-all text-xs">{code}</span></div>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="font-bold tracking-widest text-lg text-foreground/80">Room: <span className="text-gradient break-all text-xs">{code}</span></div>
           <div className="flex items-center gap-2 text-xs font-semibold px-4 py-1.5 border border-brand/30 bg-brand/5 text-brand rounded-full">
-            <Clock size={14} /> T-MINUS {hours}H {mins}M
+            <Clock size={14} /> Expires in {hours}H {mins}M
           </div>
         </div>
-        <div className="flex items-center gap-4">
-          <button className="text-xs text-brand" onClick={() => navigator.clipboard.writeText(window.location.href)}>Copy invite</button>
+        <div className="flex flex-wrap items-center gap-3">
+          <button className="text-xs text-brand min-h-11 px-2" onClick={async () => { try { await navigator.clipboard.writeText(window.location.href); setError("Invite link copied."); } catch { setError("Clipboard unavailable. Copy the address manually."); } }}>Copy invite</button>
           <div className="flex items-center gap-2 text-xs font-bold text-foreground/70">
             <Users size={16} /> {room?.users?.length} MEMBERS
           </div>
