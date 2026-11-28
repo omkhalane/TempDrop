@@ -12,4 +12,8 @@ Next transfer release: Stream Drop with bounded chunk acknowledgement and disk w
 
 Live Call and Capture Studio added: one-to-one audio/video calls, screen-track sharing, explicit device consent, independently comparable peer fingerprint code, local camera/screen recordings. Group calling, relay, cross-network validation, real capture permission/device testing and encrypted group rooms remain pending.
 
+Productivity suite: local settings, persistent opt-in management history, keyboard shortcuts, guide, local contact and location tools, bounded PWA share-target imports, safe chat/snippet rich text and cloud download progress. Still pending: actual storage accounting, rollback/uptime, reconnect recovery, trusted pairing, group calls and encrypted rooms, full document tools, notification delivery, recipient-level permissions, advanced developer integrations and final validation.
+
 Free-only policy: no payment cards, autopay, paid-plan upgrades, R2, TURN or SFU. Direct peer-to-peer modes remain available with browser/network constraints. Conservative rolling upload reservation budget and seven-day synthetic health samples are added in the infrastructure safeguards release; physical storage reconciliation, independent uptime and other provider telemetry remain distinct work.
+
+Local image crop and rotation, bounded WAV conversion/trimming and waveform, and ZIP32 inspection added in the media batch. PDF/Office tools, video transcoding and broader format support remain pending.

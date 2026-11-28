@@ -24,6 +24,10 @@ ZeroDrop is a web-only product, including PWA support. Native apps and app-store
 
 ## Features and limits
 
+- Local settings, opt-in persistent sender-management history, keyboard shortcuts and a web/PWA guide. Persistent history stores management credentials on this browser; expired entries are pruned when opened and can be cleared.
+- Web Share Target: compatible installed browsers can import bounded file/text drafts through the service worker, which stores only one short-lived local draft; review is required before any upload. Unsupported browsers can share manually. Expired local drafts are pruned on navigation, not by a guaranteed background timer.
+- Safe rich text in rooms and snippets (headings, lists, bold, inline code and fenced keyword-highlighted code; no raw HTML or automatic external resources), contact vCards, permission-based location notes and cloud download progress with byte-count verification.
+
 - Live Call (`/calls`): one-to-one WebRTC audio/video/screen sharing with explicit microphone/camera permissions, receive-only join, media controls, screen-track replacement, hang up and a symmetric DTLS fingerprint safety code for independent comparison. Temporary authenticated signaling reuses Direct Drop. No TURN, recording, group calling or cloud media storage; the signaling server is trusted unless peers compare the code out of band.
 - Capture Studio (`/capture`): local-only camera or screen recording, optional audio, 60-second/20 MiB limits, preview, download and discard. Screen/audio capture support depends on the browser. No upload occurs automatically.
 
@@ -105,3 +109,5 @@ The GitHub Actions workflow builds the exported frontend and runs API integratio
 ## Strict free infrastructure safeguards
 
 No payment method, subscription upgrade or billable storage/relay activation is required or permitted. A global rolling 48-hour upload reservation budget defaults to 256 MiB (operator can lower `STORAGE_RESERVATION_BYTES`). Reservations are conservative, are not refunded early, and include failed writes. They exclude isolated status probes. This is not physical database consumption and cannot prove delayed expiration cleanup. `/api/operations` reports the reservation budget and seven-day observed synthetic health samples. A 15-minute cron runs the existing isolated probe when not paused; missing samples are not counted as successful uptime. No third-party telemetry, user content or credentials are recorded in health history.
+
+Local Media Lab includes center crop and rotation, local audio trimming, normalization, mono conversion and PCM WAV export, and read-only ZIP32 directory inspection. No cloud upload; codec and device limits apply.

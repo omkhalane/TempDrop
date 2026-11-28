@@ -54,6 +54,7 @@ export default {
     const url = new URL(req.url), path = url.pathname.split("/").filter(Boolean);
     if (url.pathname === "/receive" || url.pathname === "/receive/") return Response.redirect(new URL("/?"+url.searchParams,url),302);
     if (path[0] === "room" && CODE.test(path[1] || "")) return Response.redirect(new URL("/room/session?code="+path[1],url),302);
+    if(url.pathname==="/share-target"&&req.method==="POST")return Response.redirect(new URL("/guide/?share=unavailable",url),303);
     if (path[0] !== "api") return env.ASSETS.fetch(req);
     if (req.headers.has("origin") && req.headers.get("origin") !== url.origin) return fail("Cross-origin request blocked",403);
     if (path[1] === "health" && req.method === "GET") return json({ok:true,storage:"durable-objects",maxBytes:MAX_BYTES});
@@ -137,7 +138,7 @@ export class Drop {
   clear() { this.ctx.storage.transactionSync(()=>{this.sql.exec("DELETE FROM chunks");this.sql.exec("DELETE FROM state");}); }
   async alarm() { const s=this.load(); if(s && s.expiresAt>Date.now()) await this.ctx.storage.setAlarm(s.expiresAt); else {this.clear();this.notifyRoom();} }
   notifyRoom(){const s=this.load();for(const ws of this.ctx.getWebSockets()){const t=ws.deserializeAttachment()?.token;if(!s||s.kind!=="room"||s.expiresAt<=Date.now()||!s.users.some(u=>u.token===t)){try{ws.close(1008,"Membership ended");}catch{}continue;}try{ws.send(JSON.stringify({type:"changed"}));}catch{}}}
-  webSocketMessage(ws,message){if(message==="ping"){const s=this.load();if(!s||s.kind!=="room"||s.expiresAt<=Date.now()||!s.users.some(u=>u.token===ws.deserializeAttachment()?.token)){ws.close(1008,"Membership ended");return;}ws.send("pong");}else ws.close(1008,"Unsupported message");}
+  webSocketMessage(ws){ws.close(1008,"Use authenticated HTTP for room operations");}
   webSocketClose(ws){try{ws.close(1000,"Closed");}catch{}this.notifyRoom();}
   webSocketError(ws){try{ws.close(1011,"Connection error");}catch{}this.notifyRoom();}
   async fetch(req) {

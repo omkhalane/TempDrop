@@ -24,7 +24,7 @@ jobs:
           name: dependency-audit
           path: npm-audit.json
       - run: npm run build
-      - run: node --experimental-strip-types --test tests/stream-unit.test.mjs tests/call-unit.test.mjs tests/provider-allowance.test.mjs
+      - run: node --experimental-strip-types --test tests/stream-unit.test.mjs tests/call-unit.test.mjs tests/provider-allowance.test.mjs tests/share-tools.test.mjs tests/local-media.test.mjs
       - name: Start local Worker and run API integration tests
         shell: bash
         run: |
@@ -121,6 +121,7 @@ jobs:
           TEST_URL=http://127.0.0.1:8792 node --test tests/sdk.test.mjs
           TEST_URL=http://127.0.0.1:8792 node tests/stream-browser.mjs
           TEST_URL=http://127.0.0.1:8792 node tests/call-browser.mjs
+          TEST_URL=http://127.0.0.1:8792 node tests/productivity-browser.mjs
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
