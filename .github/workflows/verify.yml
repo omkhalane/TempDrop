@@ -23,6 +23,8 @@ jobs:
         with:
           name: dependency-audit
           path: npm-audit.json
+      - run: python3 -m py_compile sdk/zerodrop.py
+      - run: node --test tests/developer-unit.test.mjs
       - run: npm run build
       - run: node --experimental-strip-types --test tests/stream-unit.test.mjs tests/call-unit.test.mjs tests/provider-allowance.test.mjs tests/share-tools.test.mjs tests/local-media.test.mjs tests/encrypted-room.test.mjs tests/device-trust.test.mjs tests/document-tools.test.mjs
       - name: Start local Worker and run API integration tests
