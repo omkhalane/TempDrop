@@ -1,5 +1,6 @@
 import {verificationState,validGrant,grantCookie,grantHeader,issueGrant,verifyChallenge,readChallenge} from "./security.mjs";
-import {analyticsState,ProviderCache} from "./analytics.mjs";
+import {analyticsState,ProviderCache,ResourceCache} from "./analytics.mjs";
+import {operatorAuthorized,runMaintenance,consumeMaintenance,integrationStatus} from "./maintenance.mjs";
 import {StorageBudget,ProbeHistory} from "./operations.mjs";
 import {QuotaLedger,operationCost,quotaCookie,cookieHeader,quotaHeaders} from "./quota.mjs";
 const MAX_BYTES = 8 * 1024 * 1024;
@@ -49,7 +50,8 @@ async function boundedForm(req) {
 }
 const asFiles = form => form.getAll("file").filter(f=>f instanceof File);
 export default {
-  async scheduled(_event,env){const budget=env.DROPS.get(env.DROPS.idFromName("zerodrop-storage-v1"));const tasks=[budget.fetch("https://internal.invalid/storage-reconcile",{method:"POST"}).then(r=>r.arrayBuffer())];if(env.TEMPDROP_PAUSED!=="true")tasks.push(env.DROPS.get(env.DROPS.idFromName("tempdrop-status-v1")).fetch("https://internal.invalid/probe").then(r=>r.arrayBuffer()));await Promise.allSettled(tasks);},
+  async scheduled(_event,env){await runMaintenance(env);},
+  async queue(batch,env){await consumeMaintenance(batch,env);},
   async fetch(req, env) {
     const url = new URL(req.url), path = url.pathname.split("/").filter(Boolean);
     if (url.pathname === "/receive" || url.pathname === "/receive/") return Response.redirect(new URL("/?"+url.searchParams,url),302);
@@ -58,9 +60,10 @@ export default {
     if (path[0] !== "api") return env.ASSETS.fetch(req);
     if (req.headers.has("origin") && req.headers.get("origin") !== url.origin) return fail("Cross-origin request blocked",403);
     if (path[1] === "health" && req.method === "GET") return json({ok:true,storage:"durable-objects",maxBytes:MAX_BYTES});
+    if(path[1]==="operator"&&path.length===2){if(req.method!=="GET")return fail("Method not allowed",405);try{if(!(await env.API_LIMIT.limit({key:"operator:"+(req.headers.get("CF-Connecting-IP")||"local")})).success)return fail("Too many requests",429);if(!await operatorAuthorized(req,env))return fail("Operator access unavailable",403);const r=await env.DROPS.get(env.DROPS.idFromName("zerodrop-storage-v1")).fetch("https://internal.invalid/storage-budget");return json({maintenance:env.TEMPDROP_PAUSED==="true",integrations:integrationStatus(env),storage:r.ok?await r.json():null});}catch{return fail("Operator data unavailable",503);}}
     try {
       const ip = req.headers.get("CF-Connecting-IP") || "local";
-      const viewing=req.method==="GET"&&path.length===2&&["status","quota","security","provider","operations"].includes(path[1]);
+      const viewing=req.method==="GET"&&path.length===2&&["status","quota","security","provider","operations","resources"].includes(path[1]);
       const requestWrite=req.method==="POST"&&path[1]==="request"&&(path.length===2||path[3]==="submit");
       const creating=req.method==="POST"&&(path[1]==="upload"||(path[1]==="room"&&path.length===2)||(path[1]==="direct"&&path.length===2)||requestWrite);
       const verifying=req.method==="POST"&&path.length===2&&path[1]==="security";
@@ -76,7 +79,8 @@ export default {
       if(viewing&&path[1]==="quota")return finish(json({quota:view,maintenance}));
       if(viewing&&path[1]==="security")return finish(json({state:security,verified,siteKey:security==="enabled"?env.TURNSTILE_SITE_KEY:null}));
       if(viewing&&path[1]==="operations"){try{const [storage,history]=await Promise.all([env.DROPS.get(env.DROPS.idFromName("zerodrop-storage-v1")).fetch("https://internal.invalid/storage-budget"),env.DROPS.get(env.DROPS.idFromName("tempdrop-status-v1")).fetch("https://internal.invalid/probe-history")]);return finish(json({storage:storage.ok?await storage.json():null,history:history.ok?await history.json():null}));}catch{return finish(json({storage:null,history:null},503));}}
-      if(viewing&&path[1]==="provider"){
+      if(viewing&&path[1]==="resources"){if(analyticsState(env)!=="enabled")return finish(json({state:analyticsState(env)}));try{const res=await env.DROPS.get(env.DROPS.idFromName("tempdrop-provider-v1")).fetch("https://internal.invalid/provider-resources");return finish(json(await res.json(),res.status));}catch{return finish(json({state:"unavailable"},503));}}
+       if(viewing&&path[1]==="provider"){
         const state=analyticsState(env);if(state!=="enabled")return finish(json({state}));
         try{const res=await env.DROPS.get(env.DROPS.idFromName("tempdrop-provider-v1")).fetch(new Request(new URL("/provider-usage",url)));return finish(json(await res.json(),res.status));}catch{return finish(json({state:"unavailable"},503));}
       }
@@ -144,7 +148,7 @@ export class Drop {
   webSocketClose(ws){try{ws.close(1000,"Closed");}catch{}this.notifyRoom();}
   webSocketError(ws){try{ws.close(1011,"Connection error");}catch{}this.notifyRoom();}
   async fetch(req) {
-    try { const internalPath=new URL(req.url).pathname;if(internalPath==="/storage-sample"&&req.method==="GET"){const s=this.load(),payload=Number(this.sql.exec("SELECT COALESCE(SUM(length(data)),0) AS bytes FROM chunks").toArray()[0].bytes),size=this.sql.databaseSize;return json({payload,physical:Number.isSafeInteger(size)&&size>=0?size:null,expired:!!s&&s.expiresAt<=Date.now()});}if(internalPath==="/storage-reconcile"&&req.method==="POST"){this.storageBudget??=new StorageBudget(this.ctx,this.env);return json(await this.storageBudget.reconcile());}if(internalPath==="/storage-budget"){this.storageBudget??=new StorageBudget(this.ctx,this.env);return await this.storageBudget.handle(req);}if(internalPath==="/probe-history"&&req.method==="GET"){this.history??=new ProbeHistory(this.sql);return json(this.history.view());} if(new URL(req.url).pathname==="/provider-usage"&&req.method==="GET"){this.provider??=new ProviderCache(this.ctx.storage,this.env);return json(await this.provider.get());} if(new URL(req.url).pathname==="/quota"&&req.method==="POST"){this.quota??=new QuotaLedger(this.ctx,this.env);return await this.quota.handle(req);} const response=await this.handle(req);const path=new URL(req.url).pathname;if(response.ok&&req.method!=="GET"&&(path.startsWith("/room")||path==="/attachment"))this.notifyRoom();return response; } catch(e) {
+    try { const internalPath=new URL(req.url).pathname;if(internalPath==="/storage-sample"&&req.method==="GET"){const s=this.load(),payload=Number(this.sql.exec("SELECT COALESCE(SUM(length(data)),0) AS bytes FROM chunks").toArray()[0].bytes),size=this.sql.databaseSize;return json({payload,physical:Number.isSafeInteger(size)&&size>=0?size:null,expired:!!s&&s.expiresAt<=Date.now()});}if(internalPath==="/storage-reconcile"&&req.method==="POST"){this.storageBudget??=new StorageBudget(this.ctx,this.env);return json(await this.storageBudget.reconcile());}if(internalPath==="/provider-resources"&&req.method==="GET"){this.resources??=new ResourceCache(this.ctx.storage,this.env);return json(await this.resources.get());}if(internalPath==="/storage-budget"){this.storageBudget??=new StorageBudget(this.ctx,this.env);return await this.storageBudget.handle(req);}if(internalPath==="/probe-history"&&req.method==="GET"){this.history??=new ProbeHistory(this.sql);return json(this.history.view());} if(new URL(req.url).pathname==="/provider-usage"&&req.method==="GET"){this.provider??=new ProviderCache(this.ctx.storage,this.env);return json(await this.provider.get());} if(new URL(req.url).pathname==="/quota"&&req.method==="POST"){this.quota??=new QuotaLedger(this.ctx,this.env);return await this.quota.handle(req);} const response=await this.handle(req);const path=new URL(req.url).pathname;if(response.ok&&req.method!=="GET"&&(path.startsWith("/room")||path==="/attachment"))this.notifyRoom();return response; } catch(e) {
       if (e instanceof Error && /Upload exceeds|Missing form body/.test(e.message)) return fail(e.message,413);
       if(e instanceof SyntaxError || e instanceof TypeError || (e instanceof Error && /Invalid encryption metadata/.test(e.message)))return fail("Invalid request or encryption metadata",400);
       return fail("Request could not be completed",500);
