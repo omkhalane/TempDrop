@@ -111,3 +111,9 @@ The GitHub Actions workflow builds the exported frontend and runs API integratio
 No payment method, subscription upgrade or billable storage/relay activation is required or permitted. A global rolling 48-hour upload reservation budget defaults to 256 MiB (operator can lower `STORAGE_RESERVATION_BYTES`). Reservations are conservative, are not refunded early, and include failed writes. They exclude isolated status probes. This is not physical database consumption and cannot prove delayed expiration cleanup. `/api/operations` reports the reservation budget and seven-day observed synthetic health samples. A 15-minute cron runs the existing isolated probe when not paused; missing samples are not counted as successful uptime. No third-party telemetry, user content or credentials are recorded in health history.
 
 Local Media Lab includes center crop and rotation, local audio trimming, normalization, mono conversion and PCM WAV export, and read-only ZIP32 directory inspection. No cloud upload; codec and device limits apply.
+
+## Local development container
+
+Build the local-only development image with `docker build -t zerodrop-dev .` and run `docker run --rm -p 127.0.0.1:8787:8787 zerodrop-dev`. Open http://127.0.0.1:8787. Wrangler simulates the Worker and Durable Objects locally; no Cloudflare account credentials are needed. The container is not a production hosting target and stores ephemeral local test data. The build and Wrangler dependency download require internet access.
+
+See [INFRASTRUCTURE.md](INFRASTRUCTURE.md) for optional operational bindings and production validation. The tracked-file secret scanner and syntax checks run in CI; they do not replace a full security audit or scan Git history.
