@@ -5,3 +5,5 @@ test("ZIP traversal and malformed archives",async()=>{assert.equal(unsafeZipPath
 
 import {customCropRect} from "../src/lib/local-media.ts";
 test("custom crop rectangle is rounded and constrained to source dimensions",()=>{assert.deepEqual(customCropRect(1000,500,10,20,50,60),{x:100,y:100,width:500,height:300});assert.throws(()=>customCropRect(100,100,90,0,20,100));assert.throws(()=>customCropRect(100,100,0,0,0,100));assert.throws(()=>customCropRect(100,100,NaN,0,10,10));});
+
+test("audio gain and fades are bounded and silence endpoints",()=>{const a=new Float32Array(8000).fill(.5),v=new DataView(wav([a],8000,0,1,false,false,{gain:2,fadeIn:.25,fadeOut:.25}));assert.equal(v.getInt16(44,true),0);assert.equal(v.getInt16(44+4000*2,true),32767);assert.equal(v.getInt16(44+7999*2,true),0);assert.throws(()=>wav([a],8000,0,1,false,false,{gain:3}));});
