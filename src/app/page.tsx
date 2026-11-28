@@ -5,7 +5,7 @@ import {QRCodeSVG} from "qrcode.react";
 import {Upload,Download,FileText,Shield,Clock,Users,Copy,Trash2,Check,Link2,ArrowUpRight} from "lucide-react";
 import {encryptFile,decryptFile} from "@/lib/crypto";
 import {makeZip} from "@/lib/zip";
-import {rememberTransfer,forgetTransfer,persistentEnabled} from "@/lib/managed";
+import {rememberTransfer,forgetTransfer} from "@/lib/managed";
 import {takeIncoming,type Incoming} from "@/lib/incoming";
 import {VoiceCapture} from "@/components/VoiceCapture";
 import {QRScanner} from "@/components/QRScanner";
@@ -36,7 +36,7 @@ export default function Home(){
  useEffect(()=>{if(result||meta)focus.current?.focus();},[result,meta]);
  const noteBytes=kind!=="files"&&text.trim()?new TextEncoder().encode(text).length:0;const count=(kind==="text"?0:files.length)+(noteBytes?1:0);const total=(kind==="text"?0:files.reduce((n,f)=>n+f.size,0))+noteBytes;const payload=total+(encrypt?count*16:0);const valid=count>0&&count<=10&&payload<=MAX;
  const addFiles=(list:File[])=>{setError("");const unique=[...files];for(const f of list){if(!unique.some(x=>x.name===f.name&&x.size===f.size&&x.lastModified===f.lastModified))unique.push(f);}if(unique.some(f=>f.size===0)){setError("Empty files cannot be shared.");return;}if(unique.length+(kind==="bundle"&&noteBytes?1:0)>10||unique.reduce((n,f)=>n+f.size+(encrypt?16:0),0)+(kind==="bundle"?noteBytes+(noteBytes&&encrypt?16:0):0)>MAX){setError("Choose up to 10 nonempty files within 8 MiB, including encryption overhead.");return;}setFiles(unique);};
- function importIncoming(){if(!incoming||busy||result)return;const note=[incoming.title,incoming.text,incoming.url].filter(Boolean).join("\n").slice(0,100000);const n=new TextEncoder().encode(note).length;if(incoming.files.length+(note?1:0)>10||incoming.files.reduce((t,f)=>t+f.size,0)+n>MAX){setIncomingError("Shared content exceeds the Quick Drop limit. Save or share fewer items.");return;}setMode("send");setKind(incoming.files.length?(note?"bundle":"files"):"text");setFiles(incoming.files);setText(note);setTitle(incoming.title.slice(0,80));setIncoming(null);setIncomingError("");setNotice("Shared content added locally. Review it before creating a transfer.");}
+ function importIncoming(){if(!incoming||busy||result)return;if((files.length||text.trim()||title.trim())&&!confirm("Replace your current local draft with the incoming shared content?"))return;const note=[incoming.title,incoming.text,incoming.url].filter(Boolean).join("\n");const n=new TextEncoder().encode(note).length;if(note.length>100000||incoming.files.length+(note?1:0)>10||incoming.files.reduce((t,f)=>t+f.size,0)+n>MAX){setIncomingError("Shared content exceeds the Quick Drop limit. Save or share fewer items.");return;}setMode("send");setKind(incoming.files.length?(note?"bundle":"files"):"text");setFiles(incoming.files);setText(note);setTitle(incoming.title.slice(0,80));setIncoming(null);setIncomingError("");setNotice("Shared content added locally. Review it before creating a transfer.");}
  const switchMode=(m:"send"|"receive")=>{if(busy)return;setMode(m);setError("");setNotice("");};
  async function copy(value:string,message:string){try{await navigator.clipboard.writeText(value);setNotice(message);}catch{setError("Clipboard unavailable. Select and copy the displayed value manually.");}}
  const link=result?origin+"/?code="+result.code:"";
