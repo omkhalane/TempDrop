@@ -24,6 +24,9 @@ ZeroDrop is a web-only product, including PWA support. Native apps and app-store
 
 ## Features and limits
 
+- Stream Drop (`/stream`) uses ordered WebRTC chunks, a bounded acknowledgement window, an incremental SHA-256 digest chain and a recipient-selected File System Access writer. Single file up to 2 GiB design limit, supported receiving browsers only; the test suite exercises smaller multi-window transfers with a simulated disk writer. No reconnect resume, TURN or cloud buffering. Interrupted uncommitted writes are aborted.
+- Direct Drop supports browser folder selection and preserves relative paths inside a ZIP, including single-file folders. Empty directories are not represented. ZIP CRC is calculated in bounded chunks; path traversal and conflicting archive entries are rejected.
+
 - Private Drop (`/private`): independent random AES-256-GCM key stays in the URL fragment; content, filename and original MIME type are inside the authenticated ciphertext. Server sees ciphertext size, timing and separate access credential. Up to 8 MiB including overhead; multiple files are packed into a ZIP; single retrieval optional. Requires trusted web client. Ordinary transfers and rooms remain distinct and are not all E2EE.
 - Sender management: change or remove ordinary access passwords (not encrypted or sealed transfers), and extend newly created transfers up to 24 hours from creation. Existing older transfers cannot extend without creation metadata.
 - Developer SDK and initial OpenAPI transfer specification: `sdk/zerodrop.mjs` and `public/openapi.json`. Covers upload, metadata, download, sender controls and quotas; encrypted workflows require the web client. Firefox and WebKit basic smoke tests are separate from Chromium's broader suite.
