@@ -1,5 +1,6 @@
 import {verificationState,validGrant,grantCookie,grantHeader,issueGrant,verifyChallenge,readChallenge} from "./security.mjs";
 import {analyticsState,ProviderCache} from "./analytics.mjs";
+import {StorageBudget,ProbeHistory} from "./operations.mjs";
 import {QuotaLedger,operationCost,quotaCookie,cookieHeader,quotaHeaders} from "./quota.mjs";
 const MAX_BYTES = 8 * 1024 * 1024;
 const MAX_ROOM_BYTES = 16 * 1024 * 1024;
@@ -48,6 +49,7 @@ async function boundedForm(req) {
 }
 const asFiles = form => form.getAll("file").filter(f=>f instanceof File);
 export default {
+  async scheduled(_event,env){if(env.TEMPDROP_PAUSED==="true")return;const res=await env.DROPS.get(env.DROPS.idFromName("tempdrop-status-v1")).fetch("https://internal.invalid/probe");await res.arrayBuffer();},
   async fetch(req, env) {
     const url = new URL(req.url), path = url.pathname.split("/").filter(Boolean);
     if (url.pathname === "/receive" || url.pathname === "/receive/") return Response.redirect(new URL("/?"+url.searchParams,url),302);
@@ -57,7 +59,7 @@ export default {
     if (path[1] === "health" && req.method === "GET") return json({ok:true,storage:"durable-objects",maxBytes:MAX_BYTES});
     try {
       const ip = req.headers.get("CF-Connecting-IP") || "local";
-      const viewing=req.method==="GET"&&path.length===2&&["status","quota","security","provider"].includes(path[1]);
+      const viewing=req.method==="GET"&&path.length===2&&["status","quota","security","provider","operations"].includes(path[1]);
       const requestWrite=req.method==="POST"&&path[1]==="request"&&(path.length===2||path[3]==="submit");
       const creating=req.method==="POST"&&(path[1]==="upload"||(path[1]==="room"&&path.length===2)||(path[1]==="direct"&&path.length===2)||requestWrite);
       const verifying=req.method==="POST"&&path.length===2&&path[1]==="security";
@@ -72,6 +74,7 @@ export default {
       const maintenance=env.TEMPDROP_PAUSED==="true";
       if(viewing&&path[1]==="quota")return finish(json({quota:view,maintenance}));
       if(viewing&&path[1]==="security")return finish(json({state:security,verified,siteKey:security==="enabled"?env.TURNSTILE_SITE_KEY:null}));
+      if(viewing&&path[1]==="operations"){try{const [storage,history]=await Promise.all([env.DROPS.get(env.DROPS.idFromName("zerodrop-storage-v1")).fetch("https://internal.invalid/storage-budget"),env.DROPS.get(env.DROPS.idFromName("tempdrop-status-v1")).fetch("https://internal.invalid/probe-history")]);return finish(json({storage:storage.ok?await storage.json():null,history:history.ok?await history.json():null}));}catch{return finish(json({storage:null,history:null},503));}}
       if(viewing&&path[1]==="provider"){
         const state=analyticsState(env);if(state!=="enabled")return finish(json({state}));
         try{const res=await env.DROPS.get(env.DROPS.idFromName("tempdrop-provider-v1")).fetch(new Request(new URL("/provider-usage",url)));return finish(json(await res.json(),res.status));}catch{return finish(json({state:"unavailable"},503));}
@@ -138,7 +141,7 @@ export class Drop {
   webSocketClose(ws){try{ws.close(1000,"Closed");}catch{}this.notifyRoom();}
   webSocketError(ws){try{ws.close(1011,"Connection error");}catch{}this.notifyRoom();}
   async fetch(req) {
-    try { if(new URL(req.url).pathname==="/provider-usage"&&req.method==="GET"){this.provider??=new ProviderCache(this.ctx.storage,this.env);return json(await this.provider.get());} if(new URL(req.url).pathname==="/quota"&&req.method==="POST"){this.quota??=new QuotaLedger(this.ctx,this.env);return await this.quota.handle(req);} const response=await this.handle(req);const path=new URL(req.url).pathname;if(response.ok&&req.method!=="GET"&&(path.startsWith("/room")||path==="/attachment"))this.notifyRoom();return response; } catch(e) {
+    try { const internalPath=new URL(req.url).pathname;if(internalPath==="/storage-budget"){this.storageBudget??=new StorageBudget(this.ctx,this.env);return await this.storageBudget.handle(req);}if(internalPath==="/probe-history"&&req.method==="GET"){this.history??=new ProbeHistory(this.sql);return json(this.history.view());} if(new URL(req.url).pathname==="/provider-usage"&&req.method==="GET"){this.provider??=new ProviderCache(this.ctx.storage,this.env);return json(await this.provider.get());} if(new URL(req.url).pathname==="/quota"&&req.method==="POST"){this.quota??=new QuotaLedger(this.ctx,this.env);return await this.quota.handle(req);} const response=await this.handle(req);const path=new URL(req.url).pathname;if(response.ok&&req.method!=="GET"&&(path.startsWith("/room")||path==="/attachment"))this.notifyRoom();return response; } catch(e) {
       if (e instanceof Error && /Upload exceeds|Missing form body/.test(e.message)) return fail(e.message,413);
       if(e instanceof SyntaxError || e instanceof TypeError || (e instanceof Error && /Invalid encryption metadata/.test(e.message)))return fail("Invalid request or encryption metadata",400);
       return fail("Request could not be completed",500);
@@ -157,6 +160,7 @@ export class Drop {
     }
     return entries;
   }
+  async reserveStorage(entries){if(!entries.length||this.ctx.id.toString()===this.env.DROPS.idFromName("tempdrop-status-v1").toString())return null;try{const r=await this.env.DROPS.get(this.env.DROPS.idFromName("zerodrop-storage-v1")).fetch("https://internal.invalid/storage-budget",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:random(),bytes:entries.reduce((n,e)=>n+e.size,0)})});if(r.status===429)return fail("Temporary upload storage budget reached. Try again later or use Direct Drop.",429,{scope:"storage"});if(!r.ok)return fail("Storage budget unavailable",503);return null;}catch{return fail("Storage budget unavailable",503);}}
   storeFiles(entries) {
     return entries.map(({data,...f})=>{
       for(let i=0,p=0;i<data.byteLength;i+=262144,p++) this.sql.exec("INSERT INTO chunks VALUES(?,?,?)",f.id,p,data.slice(i,i+262144));
@@ -225,7 +229,7 @@ export class Drop {
         checks.room=checks.room&&(await call("room","DELETE",null,admin)).ok;
       }
     }catch{}finally{try{this.clear();await this.ctx.storage.deleteAlarm();}catch{checks.storageWrite=false;}}
-    this.probe={ok:Object.values(checks).every(v=>v===true),checks,checkedAt:Date.now()};return this.probe;
+    this.probe={ok:Object.values(checks).every(v=>v===true),checks,checkedAt:Date.now()};try{this.history??=new ProbeHistory(this.sql);this.history.record(this.probe);}catch{}return this.probe;
   }
   async handle(req) {
     const url=new URL(req.url), code=url.searchParams.get("objectCode"), parts=url.pathname.split("/").filter(Boolean), action=parts[0], method=req.method;
@@ -255,6 +259,7 @@ export class Drop {
         s=this.load();if(!s||s.kind!=="request"||s.expiresAt<=Date.now())return fail("Request expired",404);
         if(s.closed)return fail("Request is closed",409);
         if(s.files.length+entries.length>10||[...s.files,...entries].reduce((n,f)=>n+f.size,0)>MAX_BYTES)return fail("Request storage limit reached",413);
+        const blocked=await this.reserveStorage(entries);if(blocked)return blocked;s=this.load();if(!s||s.kind!=="request"||s.expiresAt<=Date.now())return fail("Request expired",404);if(s.closed)return fail("Request is closed",409);if(s.files.length+entries.length>10||[...s.files,...entries].reduce((n,f)=>n+f.size,0)>MAX_BYTES)return fail("Request storage limit reached",413);
         this.ctx.storage.transactionSync(()=>{s.files.push(...this.storeFiles(entries));this.save(s);});return json({accepted:entries.length},201);
       }
       if(!owner)return fail("Owner authorization required",403);
@@ -317,6 +322,7 @@ export class Drop {
       }
       const entries=transfer?await this.writeFiles(sealed?inputFiles.map(f=>new File([f],sealedKind==="file"?"private.bin":"secret.bin",{type:"application/octet-stream"})):inputFiles,form,encrypted):[];
       if(this.load()) return fail("Code collision, please retry",409);
+      const blocked=await this.reserveStorage(entries);if(blocked)return blocked;if(this.load())return fail("Code collision, please retry",409);
       await this.ctx.storage.setAlarm(expiresAt);
       if(this.load()) return fail("Code collision, please retry",409);
       const adminToken=random(24);
@@ -440,6 +446,7 @@ export class Drop {
       s=this.load();if(!s||s.expiresAt<=Date.now()) return fail("Room expired",404);
       if(!user()) return fail("Join the room first",401);
       if(s.attachments.length>=20||s.attachments.reduce((n,f)=>n+f.size,0)+entries[0].size>MAX_ROOM_BYTES) return fail("Room attachment quota reached",413);
+      const blocked=await this.reserveStorage(entries);if(blocked)return blocked;s=this.load();if(!s||s.kind!=="room"||s.expiresAt<=Date.now())return fail("Room expired",404);if(!user())return fail("Join the room first",401);if(s.attachments.length>=20||s.attachments.reduce((n,f)=>n+f.size,0)+entries[0].size>MAX_ROOM_BYTES)return fail("Room attachment quota reached",413);
       let f;this.ctx.storage.transactionSync(()=>{[f]=this.storeFiles(entries);s.attachments.push({...f,owner:user().username});this.save(s);});
       return json({code:code+"."+f.id},201);
     }

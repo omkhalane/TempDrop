@@ -11,3 +11,5 @@ Remaining: actual storage accounting and provider billing/DO storage/CPU/SQL tel
 Next transfer release: Stream Drop with bounded chunk acknowledgement and disk writer, 2 GiB design limit (not a physical 2 GiB benchmark); direct folder ZIP preservation, bounded ZIP CRC and tighter direct completion checks. Disconnected recovery, native multi-file protocol, full cross-network and physical disk testing remain pending.
 
 Live Call and Capture Studio added: one-to-one audio/video calls, screen-track sharing, explicit device consent, independently comparable peer fingerprint code, local camera/screen recordings. Group calling, relay, cross-network validation, real capture permission/device testing and encrypted group rooms remain pending.
+
+Free-only policy: no payment cards, autopay, paid-plan upgrades, R2, TURN or SFU. Direct peer-to-peer modes remain available with browser/network constraints. Conservative rolling upload reservation budget and seven-day synthetic health samples are added in the infrastructure safeguards release; physical storage reconciliation, independent uptime and other provider telemetry remain distinct work.
