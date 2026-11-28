@@ -136,7 +136,9 @@ export class Drop {
   load() { const row=this.sql.exec("SELECT data FROM state WHERE id=1").toArray()[0]; return row?JSON.parse(row.data):null; }
   save(s) { this.sql.exec("INSERT OR REPLACE INTO state VALUES(1,?)",JSON.stringify(s)); }
   clear() { this.ctx.storage.transactionSync(()=>{this.sql.exec("DELETE FROM chunks");this.sql.exec("DELETE FROM state");}); }
-  async alarm() { const s=this.load(); if(s && s.expiresAt>Date.now()) await this.ctx.storage.setAlarm(s.expiresAt); else {this.clear();this.notifyRoom();} }
+  nextExpiry(s){return s.kind==="room"?s.messages.reduce((at,m)=>m.expiresAt&&m.expiresAt<at?m.expiresAt:at,s.expiresAt):s.expiresAt;}
+  pruneRoomMessages(s,now=Date.now()){if(s.kind!=="room")return false;const previous=s.messages.length;s.messages=s.messages.filter(m=>!m.expiresAt||m.expiresAt>now);if(s.pinned&&!s.messages.some(m=>m.id===s.pinned))s.pinned=null;if(s.messages.length===previous)return false;this.save(s);return true;}
+  async alarm() { const s=this.load(),now=Date.now();if(s&&s.expiresAt>now){const changed=this.pruneRoomMessages(s,now);if(changed)this.notifyRoom();await this.ctx.storage.setAlarm(this.nextExpiry(s));}else{this.clear();this.notifyRoom();} }
   notifyRoom(){const s=this.load();for(const ws of this.ctx.getWebSockets()){const t=ws.deserializeAttachment()?.token;if(!s||s.kind!=="room"||s.expiresAt<=Date.now()||!s.users.some(u=>u.token===t)){try{ws.close(1008,"Membership ended");}catch{}continue;}try{ws.send(JSON.stringify({type:"changed"}));}catch{}}}
   webSocketMessage(ws){ws.close(1008,"Use authenticated HTTP for room operations");}
   webSocketClose(ws){try{ws.close(1000,"Closed");}catch{}this.notifyRoom();}
@@ -397,8 +399,7 @@ export class Drop {
     if(s.kind!=="room") return fail("Not found",404);
     const user=()=>s.users.find(u=>u.token===token(req));
     const roomMode=s.roomMode||"ordinary";
-    const pruneMessages=()=>{const previous=s.messages.length;s.messages=s.messages.filter(m=>!m.expiresAt||m.expiresAt>Date.now());if(s.pinned&&!s.messages.some(m=>m.id===s.pinned))s.pinned=null;if(s.messages.length!==previous)this.save(s);};
-    pruneMessages();
+    this.pruneRoomMessages(s);
     if(action==="room"&&parts[1]==="live"&&parts.length===2&&method==="GET"){
       if(req.headers.get("Upgrade")?.toLowerCase()!=="websocket")return fail("WebSocket upgrade required",426);
       const protocols=(req.headers.get("Sec-WebSocket-Protocol")||"").split(",").map(x=>x.trim());const t=protocols.find(x=>/^[A-F0-9]{48}$/.test(x));
@@ -486,7 +487,7 @@ export class Drop {
         if(type==="file"){finalContent=JSON.stringify({code:fileCode,name:f.filename,type:f.type});if(!s.files.some(x=>x.code===fileCode))s.files.push({code:fileCode,name:f.filename});}
       }
       s.messages.push({id:random(),createdAt:Date.now(),type,content:finalContent,sender:me.username,avatar:me.avatar,replyTo:s.messages.some(m=>m.id===replyTo)?replyTo:null,seenBy:[me.username],...(ttl?{expiresAt:Math.min(s.expiresAt,Date.now()+ttl*1000)}:{})});
-      s.messages=s.messages.slice(-100);if(s.pinned&&!s.messages.some(m=>m.id===s.pinned))s.pinned=null;delete s.typingUsers[me.username];this.save(s);return json({ok:true},201);
+      s.messages=s.messages.slice(-100);if(s.pinned&&!s.messages.some(m=>m.id===s.pinned))s.pinned=null;delete s.typingUsers[me.username];this.save(s);if(ttl)await this.ctx.storage.setAlarm(this.nextExpiry(s));return json({ok:true},201);
     }
     if(parts[1]==="reaction"&&parts.length===3&&method==="POST"){
       const form=await boundedForm(req);s=this.load();if(!s||s.expiresAt<=Date.now()||!user())return fail("Room expired or unauthorized",401);
