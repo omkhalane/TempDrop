@@ -43,7 +43,7 @@ class ZeroDrop:
         return self._get("/api/transfer/" + code, token)
 
     def _unlock(self, path, password="", raw=False):
-        if not isinstance(password, str) or len(password) > 256:
+        if not isinstance(password, str) or len(password) > 128:
             raise ValueError("Invalid password")
         if password:
             return self._get(path, method="POST", body=json.dumps({"password": password}).encode("utf-8"), content_type="application/json", raw=raw)
