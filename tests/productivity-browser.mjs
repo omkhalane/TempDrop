@@ -14,4 +14,5 @@ try{const p=await ctx.newPage();await p.goto(base+"/settings");await p.getByLabe
  assert.equal(total,3);assert.equal(peak,2);
  console.log("Bounded concurrent queue passed");
  }finally{await queueCtx.close();}
+ const media=await ctx.newPage();await media.goto(base+"/bulk-images");const tiny=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+XvGQAAAAASUVORK5CYII=","base64");await media.getByLabel("Choose images").setInputFiles([{name:"one.png",mimeType:"image/png",buffer:tiny},{name:"two.png",mimeType:"image/png",buffer:tiny}]);await media.getByLabel("Output format").selectOption("image/png");await media.getByRole("button",{name:"Convert selected images"}).click();await media.getByRole("link",{name:"Download converted ZIP"}).waitFor();const sig=await media.evaluate(async()=>Array.from(new Uint8Array(await(await fetch(document.querySelector('a[download="zerodrop-images.zip"]').href)).arrayBuffer()).slice(0,4)));assert.deepEqual(sig,[80,75,3,4]);await media.close();
 }finally{await browser.close();}
