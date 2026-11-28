@@ -8,6 +8,8 @@ A statically exported Next.js UI and a same-origin Cloudflare Worker API run as 
 
 ## Features and limits
 
+- Accessible keyboard-first sharing, paste a complete receive link, preview/copy text, download files, cancel an upload, revoke a new transfer from its result screen. Revocation cannot undo downloaded copies.
+
 - File and text sharing, copyable links and QR codes, up to 10 files / 8 MiB per transfer (encrypted payload overhead counts).
 - 5 minutes to 24 hours expiry, password access control, optional browser AES-GCM encryption with per-file salt and IV.
 - Rooms lasting 1, 6 or 24 hours: 12 members, most recent 100 messages, 20 attachments / 16 MiB per room, replies, read receipts, typing status and voice recordings.
@@ -53,5 +55,7 @@ Run `git pull --ff-only`, `npm ci`, `npm run build`, then `npx wrangler@4 deploy
 Cloudflare Workers Free currently provides 100,000 Worker requests/day and supports SQLite-backed Durable Objects subject to separate request, duration and storage limits. Free quota exhaustion can make the service unavailable until reset; there is no guarantee of unlimited transfers. Keep the account on Free to avoid usage-based charges. Rate limiting is approximate and not a complete abuse-prevention system. See [Workers limits](https://developers.cloudflare.com/workers/platform/limits/) and [Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/).
 
 ## CI
+
+Browser smoke tests run against a separately started local Worker, including keyboard navigation, file and text sharing, revocation and status. Automated accessibility checks are not a substitute for a manual assistive-technology audit.
 
 The GitHub Actions workflow builds the exported frontend and runs API integration tests against a local Wrangler instance. Production deployment requires an authorized Cloudflare account.

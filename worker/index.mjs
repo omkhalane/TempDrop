@@ -47,7 +47,7 @@ const asFiles = form => form.getAll("file").filter(f=>f instanceof File);
 export default {
   async fetch(req, env) {
     const url = new URL(req.url), path = url.pathname.split("/").filter(Boolean);
-    if (url.pathname === "/receive") return Response.redirect(new URL("/?"+url.searchParams,url),302);
+    if (url.pathname === "/receive" || url.pathname === "/receive/") return Response.redirect(new URL("/?"+url.searchParams,url),302);
     if (path[0] === "room" && CODE.test(path[1] || "")) return Response.redirect(new URL("/room/session?code="+path[1],url),302);
     if (path[0] !== "api") return env.ASSETS.fetch(req);
     if (req.headers.has("origin") && req.headers.get("origin") !== url.origin) return fail("Cross-origin request blocked",403);
@@ -65,7 +65,8 @@ export default {
         } catch { return json({ok:false,apiCheckedAt:Date.now(),latencyMs:Date.now()-start,checks:{api:true,rateLimit:true,storageRead:false,storageWrite:false,alarm:null},limits:LIMITS},503); }
       }
       let code, action;
-      if (path[1] === "upload" && path.length === 2 && req.method === "POST") {
+      if (path[1] === "transfer" && path.length === 3 && req.method === "DELETE") {code=path[2];action="/revoke-transfer";}
+      else if (path[1] === "upload" && path.length === 2 && req.method === "POST") {
         const room = req.headers.get("X-Room-Code");
         if (room) {code=room;action="/attachment";}
         else {code=random();action="/create-transfer";}
@@ -100,6 +101,7 @@ export class Drop {
   async fetch(req) {
     try { return await this.handle(req); } catch(e) {
       if (e instanceof Error && /Upload exceeds|Missing form body/.test(e.message)) return fail(e.message,413);
+      if(e instanceof SyntaxError || e instanceof TypeError || (e instanceof Error && /Invalid encryption metadata/.test(e.message)))return fail("Invalid request or encryption metadata",400);
       return fail("Request could not be completed",500);
     }
   }
@@ -220,12 +222,17 @@ export class Drop {
       if(this.load()) return fail("Code collision, please retry",409);
       const adminToken=random(24);
       this.ctx.storage.transactionSync(()=>{
-        this.save(transfer?{kind:"transfer",expiresAt,p,encrypted,textContent:str(form,"textContent")==="true",files:this.storeFiles(entries)}:
+        this.save(transfer?{kind:"transfer",expiresAt,p,encrypted,adminToken,textContent:str(form,"textContent")==="true",files:this.storeFiles(entries)}:
           {kind:"room",expiresAt,p,adminToken,users:[],messages:[],typingUsers:{},files:[],attachments:[]});
       });
-      return json(transfer?{code,expiresAt}:{code,adminToken,expiresAt},201);
+      return json({code,adminToken,expiresAt},201);
     }
     if(!s) return fail("Not found or expired",404);
+    if(action==="revoke-transfer" && method==="DELETE"){
+      if(s.kind!=="transfer")return fail("Not found",404);
+      if(!s.adminToken||token(req)!==s.adminToken)return fail("Sender authorization required",403);
+      this.clear();await this.ctx.storage.deleteAlarm();return json({ok:true});
+    }
     if(action==="metadata" || action==="download") {
       if(!["GET","POST"].includes(method)) return fail("Method not allowed",405);
       if(s.kind==="room") {

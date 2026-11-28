@@ -51,12 +51,12 @@ export default function RoomPage() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col relative selection:bg-brand selection:text-white">
+    <div className="min-h-[65vh] flex flex-col relative selection:bg-brand selection:text-white">
 
 
-      <main className="flex-1 flex flex-col items-center justify-center px-4 pb-24 z-10 relative">
+      <div className="flex-1 flex flex-col items-center justify-center px-4 py-12 z-10 relative">
         <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="w-full max-w-md mx-auto">
-          <div className="bg-card border border-border p-8 rounded-[2rem] shadow-2xl relative overflow-hidden text-center">
+          <div className="bg-card border border-border p-5 sm:p-8 rounded-[2rem] shadow-2xl relative overflow-hidden text-center">
             <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-brand to-cyan-400" />
             <div className="w-20 h-20 rounded-2xl bg-brand/10 text-brand flex items-center justify-center mx-auto mb-6">
               <Users className="w-10 h-10" />
@@ -67,9 +67,9 @@ export default function RoomPage() {
 
             <div className="space-y-4 mb-6 bg-foreground/5 p-5 rounded-2xl text-left">
               <div>
-                <label className="text-xs font-medium text-foreground/60 mb-1 flex items-center gap-2"><Clock size={14}/> Room Lifespan</label>
+                <label htmlFor="room-duration" className="text-sm font-medium text-foreground/80 mb-1 flex items-center gap-2"><Clock size={14}/> Room Lifespan</label>
                 <select 
-                  value={duration} onChange={(e) => setDuration(e.target.value)}
+                  id="room-duration" value={duration} onChange={(e) => setDuration(e.target.value)}
                   className="w-full p-3 rounded-xl bg-background border border-border outline-none text-sm"
                 >
                   <option value="60">1 Hour</option>
@@ -78,9 +78,9 @@ export default function RoomPage() {
                 </select>
               </div>
               <div>
-                <label className="text-xs font-medium text-foreground/60 mb-1 flex items-center gap-2"><Lock size={14}/> Room Password (Optional)</label>
+                <label htmlFor="room-password" className="text-sm font-medium text-foreground/80 mb-1 flex items-center gap-2"><Lock size={14}/> Room Password (Optional)</label>
                 <input 
-                  type="password" placeholder="Optional · 8+ characters" maxLength={128} value={roomPassword} onChange={(e) => setRoomPassword(e.target.value)}
+                  id="room-password" type="password" placeholder="Optional · 8+ characters" maxLength={128} value={roomPassword} onChange={(e) => setRoomPassword(e.target.value)}
                   className="w-full p-3 rounded-xl bg-background border border-border outline-none text-sm"
                 />
               </div>
@@ -88,7 +88,7 @@ export default function RoomPage() {
 
             <button 
               onClick={handleCreateRoom} disabled={isCreating || (roomPassword.length>0 && roomPassword.length<8)}
-              className="w-full py-4 rounded-xl bg-brand text-white font-bold hover:opacity-90 disabled:opacity-50 transition-all shadow-lg shadow-brand/20"
+              className="w-full py-4 rounded-xl bg-brand text-black font-bold hover:opacity-90 disabled:opacity-50 transition-all shadow-lg shadow-brand/20"
             >
               {isCreating ? "Deploying Room..." : "Deploy New Room"}
             </button>
@@ -101,17 +101,17 @@ export default function RoomPage() {
 
             <form onSubmit={handleJoinRoom} className="flex gap-2">
               <input 
-                type="text" value={joinCode} onChange={(e) => setJoinCode(e.target.value)}
+                aria-label="Room code" type="text" value={joinCode} onChange={(e) => setJoinCode(e.target.value)}
                 placeholder="16-CHAR ROOM CODE" maxLength={16}
                 className="flex-1 px-4 py-3 rounded-xl bg-background border border-border focus:border-brand outline-none transition-colors uppercase font-mono tracking-widest text-center"
               />
-              <button type="submit" disabled={!/^[A-F0-9]{16}$/.test(joinCode.toUpperCase())} className="px-6 rounded-xl bg-foreground text-background font-medium disabled:opacity-50 flex items-center justify-center">
+              <button aria-label="Join room" type="submit" disabled={!/^[A-F0-9]{16}$/.test(joinCode.toUpperCase())} className="px-6 rounded-xl bg-foreground text-background font-medium disabled:opacity-50 flex items-center justify-center">
                 <ArrowRight size={20} />
               </button>
             </form>
           </div>
         </motion.div>
-      </main>
+      </div>
     </div>
   );
 }

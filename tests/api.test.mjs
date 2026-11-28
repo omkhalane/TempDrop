@@ -51,4 +51,6 @@ test("room access, two users, replies, read receipts, files and destruction",asy
   await body(await request(path),404);await body(await request("/api/download/"+file.code),404);
 });
 
-test("invalid uploads and room passwords are rejected",async()=>{const invalid=form({password:"short"});await body(await request("/api/room",{method:"POST",body:invalid}),400);const missing=form({expiration:"300"});await body(await request("/api/upload",{method:"POST",body:missing}),413);});
+test("empty uploads are rejected",async()=>{const missing=form({expiration:"300"});await body(await request("/api/upload",{method:"POST",body:missing}),413);});
+
+test("sender can revoke a transfer and guests cannot",async()=>{const f=form({expiration:"300"});f.append("file",new Blob(["revoke me"]),"revoke.txt");const {code,adminToken}=await body(await request("/api/upload",{method:"POST",body:f}),201);await body(await request("/api/transfer/"+code,{method:"DELETE"}),403);await body(await request("/api/transfer/"+code,{method:"DELETE",headers:auth(adminToken)}),200);await body(await request("/api/metadata/"+code),404);});

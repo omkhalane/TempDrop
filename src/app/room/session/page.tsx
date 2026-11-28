@@ -27,6 +27,7 @@ export default function RoomWorkspace() {
 
   // Chat State
   const [chatMessage, setChatMessage] = useState("");
+  const sendingRef=useRef(false);
   const [replyTo, setReplyTo] = useState<any | null>(null);
   const [isTyping, setIsTyping] = useState(false);
   
@@ -160,7 +161,8 @@ export default function RoomWorkspace() {
 
   const handleSendMessage = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!chatMessage.trim()) return;
+    if (!chatMessage.trim() || sendingRef.current) return;
+    sendingRef.current=true;
     
     try {
       const formData = new FormData();
@@ -180,8 +182,8 @@ export default function RoomWorkspace() {
       fetchRoom(true);
       setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 100);
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Failed to send message");
-    }
+      setError(err instanceof Error ? err.message : "Failed to send message");
+    } finally { sendingRef.current=false; }
   };
 
   const deleteMessage = async (id: string) => {
@@ -295,7 +297,7 @@ export default function RoomWorkspace() {
     }
   };
 
-  if (isLoading && !room) return <div className="min-h-screen flex items-center justify-center font-mono">Connecting to room…</div>;
+  if (isLoading && !room) return <div className="min-h-[65vh] flex items-center justify-center font-mono">Connecting to room…</div>;
 
   if (error && !room) return (
     <div className="min-h-screen flex flex-col items-center justify-center text-center p-4">
@@ -310,25 +312,25 @@ export default function RoomWorkspace() {
   if (needsJoin) return (
     <div className="min-h-screen flex items-center justify-center p-4 relative">
        <div className="absolute inset-0 bg-[url('/bg-modern.png')] bg-cover bg-center opacity-10 pointer-events-none mix-blend-screen" />
-       <div className="glass p-10 rounded-[2rem] shadow-2xl relative w-full max-w-md text-center">
+       <div className="glass p-4 sm:p-10 rounded-[2rem] shadow-2xl relative w-full max-w-md text-center">
           <div className="absolute top-0 left-1/2 -translate-x-1/2 w-1/2 h-[1px] bg-gradient-to-r from-transparent via-brand to-transparent opacity-50" />
-          <h2 className="text-4xl font-bold tracking-tight mb-2">Access <span className="text-gradient">{code}</span></h2>
-          <p className="text-sm font-medium text-foreground/60 mb-8 uppercase tracking-widest">Secure Identity</p>
+          <h2 className="text-4xl font-bold tracking-tight mb-2">Join room <span className="break-all text-brand text-xl">{code}</span></h2>
+          <p className="text-sm font-medium text-foreground/60 mb-8 uppercase tracking-widest">Choose your display name</p>
           
           <form onSubmit={handleJoin} className="space-y-4">
-             <div className="flex justify-center gap-2 mb-4">
+             <div className="flex flex-wrap justify-center gap-2 mb-4">
                {['😎','🤖','👻','👽','🦊'].map(a => (
-               <button key={a} type="button" onClick={() => setAvatar(a)} className={`w-14 h-14 text-2xl flex items-center justify-center rounded-2xl border transition-all duration-300 ${avatar === a ? 'border-brand bg-brand/10 shadow-lg' : 'border-border opacity-50 hover:opacity-100 hover:border-border/80'}`}>
+               <button key={a} type="button" aria-label={"Avatar "+a} aria-pressed={avatar===a} onClick={() => setAvatar(a)} className={`w-14 h-14 text-2xl flex items-center justify-center rounded-2xl border transition-all duration-300 ${avatar === a ? 'border-brand bg-brand/10 shadow-lg' : 'border-border opacity-50 hover:opacity-100 hover:border-border/80'}`}>
                    {a}
                  </button>
                ))}
              </div>
-             <input type="text" placeholder="CODENAME" maxLength={24} value={username} onChange={e => setUsername(e.target.value)} required className="w-full p-4 rounded-xl bg-black/50 border border-border focus:border-brand outline-none text-center font-mono tracking-widest transition-all" />
+             <input aria-label="Display name" type="text" placeholder="Display name" maxLength={24} value={username} onChange={e => setUsername(e.target.value)} required className="w-full p-4 rounded-xl bg-black/50 border border-border focus:border-brand outline-none text-center font-mono tracking-widest transition-all" />
              {room?.password && (
-               <input type="password" maxLength={128} placeholder="ROOM PASSWORD" value={password} onChange={e => setPassword(e.target.value)} required className="w-full p-4 rounded-xl bg-black/50 border border-border focus:border-brand outline-none text-center font-mono tracking-widest transition-all" />
+               <input aria-label="Room password" type="password" maxLength={128} placeholder="Room password" value={password} onChange={e => setPassword(e.target.value)} required className="w-full p-4 rounded-xl bg-black/50 border border-border focus:border-brand outline-none text-center font-mono tracking-widest transition-all" />
              )}
              {error && <p className="text-red-400 text-sm font-semibold">{error}</p>}
-             <button type="submit" className="w-full py-4 mt-4 rounded-xl bg-foreground text-background font-bold tracking-widest hover:bg-white hover:scale-[1.02] active:scale-95 transition-all shadow-lg">Authenticate</button>
+             <button type="submit" className="w-full py-4 mt-4 rounded-xl bg-foreground text-background font-bold tracking-widest hover:bg-white hover:scale-[1.02] active:scale-95 transition-all shadow-lg">Join room</button>
           </form>
        </div>
     </div>
@@ -342,16 +344,16 @@ export default function RoomWorkspace() {
   const typingUsers = Object.keys(room.typingUsers || {}).filter(u => u !== username);
 
   return (
-    <div className="h-[calc(100vh-73px)] flex flex-col bg-background font-mono">
+    <div className="min-h-[550px] h-[calc(100dvh-73px)] flex flex-col bg-background font-mono">
       <header className="px-3 md:px-8 py-4 flex flex-wrap gap-2 items-center justify-between border-b border-border bg-background/80 backdrop-blur-md">
-        <div className="flex items-center gap-6">
-          <div className="font-bold tracking-widest text-lg text-foreground/80">NODE: <span className="text-gradient break-all text-xs">{code}</span></div>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="font-bold tracking-widest text-lg text-foreground/80">Room: <span className="text-gradient break-all text-xs">{code}</span></div>
           <div className="flex items-center gap-2 text-xs font-semibold px-4 py-1.5 border border-brand/30 bg-brand/5 text-brand rounded-full">
-            <Clock size={14} /> T-MINUS {hours}H {mins}M
+            <Clock size={14} /> Expires in {hours}H {mins}M
           </div>
         </div>
-        <div className="flex items-center gap-4">
-          <button className="text-xs text-brand" onClick={() => navigator.clipboard.writeText(window.location.href)}>Copy invite</button>
+        <div className="flex flex-wrap items-center gap-3">
+          <button className="text-xs text-brand min-h-11 px-2" onClick={async () => { try { await navigator.clipboard.writeText(window.location.href); setError("Invite link copied."); } catch { setError("Clipboard unavailable. Copy the address manually."); } }}>Copy invite</button>
           <div className="flex items-center gap-2 text-xs font-bold text-foreground/70">
             <Users size={16} /> {room?.users?.length} MEMBERS
           </div>
@@ -364,12 +366,12 @@ export default function RoomWorkspace() {
       </header>
 
       {error && <p role="alert" className="text-red-400 px-4 py-2">{error}</p>}
-      <main className="flex-1 flex overflow-hidden">
+      <div className="flex-1 flex overflow-hidden">
         
         {/* Chat Section */}
-        <section className="flex-1 flex flex-col border-r border-border bg-[url('/bg-modern.png')] bg-cover bg-center relative">
+        <section className="flex-1 min-w-0 flex flex-col border-r border-border bg-[url('/bg-modern.png')] bg-cover bg-center relative">
           <div className="absolute inset-0 bg-background/95 backdrop-blur-sm -z-10" />
-          <div className="flex-1 overflow-y-auto p-6 space-y-6">
+          <div role="log" aria-label="Room messages" aria-live="polite" className="flex-1 min-w-0 overflow-y-auto p-3 sm:p-6 space-y-6">
             {room?.messages?.map((msg: any) => {
               const isMe = msg.sender === username;
               const isDeleted = msg.deleted;
@@ -390,12 +392,12 @@ export default function RoomWorkspace() {
                       
                       <div className="flex items-center gap-2 max-w-[85%]">
                         {isMe && !isDeleted && (
-                          <button onClick={() => deleteMessage(msg.id)} className="opacity-0 group-hover:opacity-100 text-brand/40 hover:text-brand transition-opacity">
+                          <button aria-label="Delete message" onClick={() => deleteMessage(msg.id)} className="opacity-100 text-brand/40 hover:text-brand transition-opacity">
                             <Trash2 size={16} />
                           </button>
                         )}
                         {!isMe && !isDeleted && (
-                           <button onClick={() => setReplyTo(msg)} className="opacity-0 group-hover:opacity-100 text-brand/40 hover:text-brand transition-opacity">
+                           <button aria-label="Reply to message" onClick={() => setReplyTo(msg)} className="opacity-100 text-brand/40 hover:text-brand transition-opacity">
                              <Reply size={16} />
                            </button>
                         )}
@@ -410,7 +412,7 @@ export default function RoomWorkspace() {
                             </div>
                           )}
 
-                          {msg.type === 'text' && <p className="break-words">{msg.content}</p>}
+                          {msg.type === 'text' && <p className="break-all whitespace-pre-wrap">{msg.content}</p>}
                           {msg.type === 'voice' && !isDeleted && (
                             <div className="flex items-center gap-2">
                               <Mic size={16} />
@@ -463,13 +465,13 @@ export default function RoomWorkspace() {
                   <CornerDownRight size={14} />
                   <span>Replying to <b>{replyTo.sender}</b></span>
                 </div>
-                <button onClick={() => setReplyTo(null)} className="hover:text-white"><X size={14}/></button>
+                <button aria-label="Cancel reply" onClick={() => setReplyTo(null)} className="hover:text-white"><X size={14}/></button>
               </div>
             )}
 
             <form onSubmit={handleSendMessage} className="flex gap-2">
-              <label title="Attach file" className="cursor-pointer p-3 bg-brand/10 text-brand rounded"><Upload size={20}/><input type="file" className="hidden" onChange={handleFileUpload}/></label>
-              <input type="text" placeholder="Write a message…" maxLength={2000} value={chatMessage} onChange={handleTyping} className="flex-1 min-w-0 px-4 py-3 rounded bg-[#050505] border border-border focus:border-brand outline-none placeholder:text-foreground/20 text-sm" />
+              <label title="Attach file" className="relative cursor-pointer p-3 bg-brand/10 text-brand rounded focus-within:ring-2 focus-within:ring-brand"><Upload size={20} aria-hidden/><input aria-label="Attach file" type="file" className="absolute inset-0 w-full opacity-0 cursor-pointer" onChange={handleFileUpload}/></label>
+              <input aria-label="Message" type="text" placeholder="Write a message…" maxLength={2000} value={chatMessage} onChange={handleTyping} className="flex-1 min-w-0 px-4 py-3 rounded bg-[#050505] border border-border focus:border-brand outline-none placeholder:text-foreground/60 text-sm" />
               {isRecording ? (
                 <button type="button" aria-label="Stop voice recording" onClick={stopRecording} className="p-3 bg-red-500/20 text-red-500 border border-red-500 rounded animate-pulse"><Square size={20}/></button>
               ) : (
@@ -504,7 +506,7 @@ export default function RoomWorkspace() {
           </div>
         </section>
 
-      </main>
+      </div>
     </div>
   );
 }
