@@ -20,6 +20,10 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Scan tracked files for high-confidence secrets
+        run: node scripts/security-scan.mjs
+      - name: Check Worker and CLI JavaScript syntax
+        run: find worker cli scripts sdk -name "*.mjs" -print0 | xargs -0 -n 1 node --check
       - name: Record production dependency audit
         run: npm audit --omit=dev --json > npm-audit.json || true
       - uses: actions/upload-artifact@v4
