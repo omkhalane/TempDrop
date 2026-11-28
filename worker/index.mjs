@@ -78,7 +78,7 @@ export default {
         } catch { return finish(json({ok:false,quota:view,apiCheckedAt:Date.now(),latencyMs:Date.now()-start,checks:{api:true,rateLimit:true,storageRead:false,storageWrite:false,alarm:null},limits:LIMITS},503)); }
       }
       let code, action;
-      if (path[1] === "transfer" && path.length === 3 && ["GET","DELETE"].includes(req.method)) {code=path[2];action=req.method==="GET"?"/transfer-info":"/revoke-transfer";}
+      if (path[1] === "transfer" && path.length === 3 && ["GET","DELETE","PATCH"].includes(req.method)) {code=path[2];action=req.method==="GET"?"/transfer-info":req.method==="PATCH"?"/update-transfer":"/revoke-transfer";}
       else if(path[1]==="request"&&path.length===2&&req.method==="POST"){code=random();action="/create-request";}
       else if(path[1]==="request"&&path.length>=3&&path.length<=5){code=path[2];action="/request"+(path.length>3?"/"+path.slice(3).join("/"):"");}
       else if(path[1]==="direct"&&path.length===2&&req.method==="POST"){code=random();action="/create-direct";}
@@ -283,9 +283,9 @@ export class Drop {
       const encrypted=str(form,"isEncrypted")==="true";
       if(encrypted&&!password) return fail("Encryption requires a password");
       const inputFiles=asFiles(form);
-      const maxRaw=str(form,"maxDownloads"),maxDownloads=maxRaw===""?0:Number(maxRaw),sealed=str(form,"sealed")==="true";
+      const maxRaw=str(form,"maxDownloads"),maxDownloads=maxRaw===""?0:Number(maxRaw),sealed=str(form,"sealed")==="true",sealedKind=str(form,"sealedKind")||"text";
       if(transfer&&(![0,1,3,5,10].includes(maxDownloads)))return fail("Invalid download limit");
-      if(transfer&&sealed&&(inputFiles.length!==1||!password||encrypted||str(form,"textContent")==="true"||inputFiles[0].size>400032))return fail("Invalid sealed secret");
+      if(transfer&&sealed&&(!["text","file"].includes(sealedKind)||inputFiles.length!==1||!password||encrypted||str(form,"textContent")==="true"||form.has("noteIndex")||inputFiles[0].size>(sealedKind==="file"?MAX_BYTES:400032)||str(form,"title").trim()))return fail("Invalid sealed payload");
       const title=str(form,"title").trim();if(title.length>80)return fail("Title too long");
       if(transfer && str(form,"textContent")==="true"){
         if(inputFiles.length!==1||inputFiles[0].size>400016) return fail("Text limit: 100,000 characters",413);
@@ -297,13 +297,13 @@ export class Drop {
         if(!Number.isInteger(noteIndex)||noteIndex<0||noteIndex>=inputFiles.length||inputFiles[noteIndex].size>400016) return fail("Invalid note or text limit exceeded",413);
         if(!encrypted && (await inputFiles[noteIndex].text()).length>100000) return fail("Text limit: 100,000 characters",413);
       }
-      const entries=transfer?await this.writeFiles(inputFiles,form,encrypted):[];
+      const entries=transfer?await this.writeFiles(sealed?inputFiles.map(f=>new File([f],sealedKind==="file"?"private.bin":"secret.bin",{type:"application/octet-stream"})):inputFiles,form,encrypted):[];
       if(this.load()) return fail("Code collision, please retry",409);
       await this.ctx.storage.setAlarm(expiresAt);
       if(this.load()) return fail("Code collision, please retry",409);
       const adminToken=random(24);
       this.ctx.storage.transactionSync(()=>{
-        this.save(transfer?{kind:"transfer",expiresAt,p,encrypted,adminToken,noteIndex,maxDownloads,downloads:[],sealed,title,textContent:str(form,"textContent")==="true",files:this.storeFiles(entries)}:
+        this.save(transfer?{kind:"transfer",createdAt:Date.now(),expiresAt,p,encrypted,adminToken,noteIndex,maxDownloads,downloads:[],sealed,sealedKind:sealed?sealedKind:null,title,textContent:str(form,"textContent")==="true",files:this.storeFiles(entries)}:
           {kind:"room",expiresAt,p,adminToken,users:[],messages:[],typingUsers:{},files:[],attachments:[]});
       });
       return json({code,adminToken,expiresAt},201);
@@ -312,7 +312,31 @@ export class Drop {
     if(action==="transfer-info"&&method==="GET"){
       if(s.kind!=="transfer")return fail("Not found",404);
       if(!s.adminToken||token(req)!==s.adminToken)return fail("Sender authorization required",403);
-      return json({expiresAt:s.expiresAt,title:s.title||"",sealed:!!s.sealed,maxDownloads:s.maxDownloads||0,files:s.files.map((f,i)=>({filename:f.filename,size:f.size,downloads:s.downloads?.[i]||0}))});
+      return json({expiresAt:s.expiresAt,title:s.title||"",sealed:!!s.sealed,encrypted:!!s.encrypted,passwordProtected:!!s.p,canExtend:!!s.createdAt&&s.createdAt+86400000>s.expiresAt,maxDownloads:s.maxDownloads||0,files:s.files.map((f,i)=>({filename:f.filename,size:f.size,downloads:s.downloads?.[i]||0}))});
+    }
+    if(action==="update-transfer"&&method==="PATCH"){
+      if(s.kind!=="transfer")return fail("Not found",404);
+      if(!s.adminToken||token(req)!==s.adminToken)return fail("Sender authorization required",403);
+      const form=await boundedForm(req),operation=str(form,"operation"),value=str(form,"value");
+      if(operation==="password"){
+        if(s.encrypted||s.sealed)return fail("Changing this password would invalidate encrypted content or its invitation",409);
+        if(value.length>128||(value&&value.length<8))return fail("Use at least 8 and at most 128 characters");
+        const next=await protection(value);s=this.load();
+        if(!s||s.kind!=="transfer"||s.expiresAt<=Date.now()||token(req)!==s.adminToken)return fail("Not found or expired",404);
+        if(s.encrypted||s.sealed)return fail("Encrypted transfers cannot change password",409);
+        s.p=next;this.save(s);return json({ok:true,expiresAt:s.expiresAt,passwordProtected:!!s.p});
+      }
+      if(operation==="extend"){
+        if(![300,600,1800,3600,43200,86400].includes(Number(value)))return fail("Invalid extension");
+        s=this.load();if(!s||s.kind!=="transfer"||s.expiresAt<=Date.now()||token(req)!==s.adminToken)return fail("Not found or expired",404);
+        if(!s.createdAt)return fail("Legacy transfer cannot be extended",409);
+        const expiresAt=Math.min(Date.now()+Number(value)*1000,s.createdAt+86400000);
+        if(expiresAt<=s.expiresAt)return fail("Choose a later expiration within 24 hours of creation",409);
+        // Save the latest state before yielding to the storage alarm operation.
+        s.expiresAt=expiresAt;this.save(s);await this.ctx.storage.setAlarm(expiresAt);
+        return json({ok:true,expiresAt,passwordProtected:!!s.p});
+      }
+      return fail("Unknown transfer update");
     }
     if(action==="revoke-transfer" && method==="DELETE"){
       if(s.kind!=="transfer")return fail("Not found",404);
@@ -326,6 +350,7 @@ export class Drop {
         if(!s.users.some(u=>u.token===token(req))) return fail("Room membership required",401);
         return this.download(s.attachments.find(f=>f.id===parts[1]),url.searchParams.get("inline")==="1");
       }
+      if(s.kind!=="transfer")return fail("Not found",404);
       let password="";
       if(method==="POST") {
         if(Number(req.headers.get("content-length"))>1024) return fail("Invalid password");
@@ -334,9 +359,9 @@ export class Drop {
         if(raw.length>1024) return fail("Invalid password");
         try{password=JSON.parse(raw).password;}catch{return fail("Invalid password");}
       }
-      if(!await matches(password,s.p)) return fail("Password required or incorrect",401,{requiresPassword:true});
-      const current=this.load();if(!current||current.kind!=="transfer"||current.expiresAt<=Date.now())return fail("Not found or expired",404);s=current;
-      if(action==="metadata") return json({expiresAt:s.expiresAt,isEncrypted:s.encrypted,sealed:!!s.sealed,title:s.title||"",maxDownloads:s.maxDownloads||0,textContent:s.textContent,noteIndex:s.noteIndex??(s.textContent?0:null),files:s.files.map(({id,...f},i)=>({...f,downloads:s.downloads?.[i]||0}))});
+      const checkedProtection=JSON.stringify(s.p??null);if(!await matches(password,s.p)) return fail("Password required or incorrect",401,{requiresPassword:true});
+      const current=this.load();if(!current||current.kind!=="transfer"||current.expiresAt<=Date.now())return fail("Not found or expired",404);if(JSON.stringify(current.p??null)!==checkedProtection)return fail("Password changed; authenticate again",401,{requiresPassword:true});s=current;
+      if(action==="metadata") return json({expiresAt:s.expiresAt,isEncrypted:s.encrypted,sealed:!!s.sealed,sealedKind:s.sealed?(s.sealedKind||"text"):null,title:s.title||"",maxDownloads:s.maxDownloads||0,textContent:s.textContent,noteIndex:s.noteIndex??(s.textContent?0:null),files:s.files.map(({id,...f},i)=>({...f,downloads:s.downloads?.[i]||0}))});
       const index=Number(url.searchParams.get("index")||0);
       if(!Number.isSafeInteger(index)||index<0) return fail("Invalid file index");
       if(!s.files[index])return fail("File not found",404);
