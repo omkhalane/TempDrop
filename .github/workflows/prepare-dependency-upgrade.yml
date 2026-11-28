@@ -1,0 +1,49 @@
+name: Prepare audited dependency upgrade
+on:
+  push:
+    branches: [fix/dependency-audit]
+permissions:
+  contents: write
+concurrency:
+  group: zerodrop-dependency-upgrade
+  cancel-in-progress: false
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    if: github.ref == 'refs/heads/fix/dependency-audit'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fix/dependency-audit
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Upgrade affected packages without forced major changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --package-lock-only --ignore-scripts --save-exact next@16.4.6 sharp@0.35.5
+          npm install --package-lock-only --ignore-scripts --save-dev --save-exact eslint-config-next@16.4.6
+          npm audit fix --package-lock-only --ignore-scripts || true
+          npm ci
+      - name: Review resolved audit findings
+        run: |
+          npm audit --omit=dev --json > audit-prod.json || true
+          npm audit --json > audit-all.json || true
+          node --input-type=module -e 'import fs from "node:fs"; for(const file of ["audit-prod.json","audit-all.json"]){const data=JSON.parse(fs.readFileSync(file,"utf8"));if(!data.metadata||!data.vulnerabilities)throw Error("Audit unavailable");console.log(file,JSON.stringify(data.metadata.vulnerabilities));for(const [name,issue] of Object.entries(data.vulnerabilities))console.log(name,issue.severity,JSON.stringify(issue.fixAvailable));}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: upgraded-audit
+          path: audit-*.json
+      - run: npm run build
+      - name: Commit verified package manifests only to upgrade branch
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add package.json package-lock.json
+          git diff --cached --quiet && exit 0
+          git commit -m 'Upgrade dependencies and resolve compatible npm audit fixes'
+          git push origin HEAD:refs/heads/fix/dependency-audit
