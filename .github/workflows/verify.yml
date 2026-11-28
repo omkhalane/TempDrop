@@ -2,7 +2,7 @@ name: Build and integration tests
 on:
   pull_request:
   push:
-    branches: [main, 'fix/free-cloudflare-infrastructure']
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,6 +17,12 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Record production dependency audit
+        run: npm audit --omit=dev --json > npm-audit.json || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dependency-audit
+          path: npm-audit.json
       - run: npm run build
       - name: Start local Worker and run API integration tests
         shell: bash

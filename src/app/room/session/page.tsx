@@ -3,6 +3,7 @@
 import { useEffect, useState, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { useStore } from "@/store/useStore";
+import { RoomAttachment } from "@/components/RoomAttachment";
 import { 
   Send, Upload, X, Clock, Users, Mic, Square, Trash2, 
   ImageIcon, FileText, Download, Check, CheckCheck, CornerDownRight, Reply
@@ -31,6 +32,7 @@ export default function RoomWorkspace() {
   
   // Voice Recording State
   const [isRecording, setIsRecording] = useState(false);
+  const recordingLimit = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
 
@@ -47,7 +49,7 @@ export default function RoomWorkspace() {
       if (!silent) { setIsLoading(true); setError(null); }
       const res = await fetch(`${apiUrl}/api/room/${code}`, { headers: userToken ? { Authorization: `Bearer ${userToken}` } : {}, cache: "no-store" });
       if (!res.ok) {
-        if (res.status === 404) {
+        if (res.status === 404 || res.status === 400) {
           setRoom(null); setError("Room has been destroyed or expired");
           return false;
         }
@@ -73,6 +75,7 @@ export default function RoomWorkspace() {
 
   useEffect(() => {
     if (!code) return;
+    if (!/^[A-F0-9]{16}$/.test(code)) { setError("Invalid room code"); setIsLoading(false); return; }
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
@@ -85,6 +88,7 @@ export default function RoomWorkspace() {
 
   useEffect(() => () => {
     if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+    if (recordingLimit.current) clearTimeout(recordingLimit.current);
     if (markReadTimeoutRef.current) clearTimeout(markReadTimeoutRef.current);
     const recorder = mediaRecorderRef.current;
     if (recorder) { recorder.onstop = null; if (recorder.state !== "inactive") recorder.stop(); recorder.stream.getTracks().forEach(t => t.stop()); }
@@ -111,7 +115,7 @@ export default function RoomWorkspace() {
     setError(null);
     try {
       const formData = new FormData();
-      formData.append("username", username);
+      formData.append("username", username.trim());
       formData.append("avatar", avatar);
       if (password) formData.append("password", password);
 
@@ -206,6 +210,7 @@ export default function RoomWorkspace() {
 
       mediaRecorder.onstop = async () => {
         try {
+        if (recordingLimit.current) clearTimeout(recordingLimit.current);
         const audioBlob = new Blob(audioChunksRef.current, { type: mediaRecorder.mimeType || 'audio/webm' });
         const uploadData = new FormData();
         uploadData.append("file", audioBlob, "voice_message." + (audioBlob.type.includes("mp4") ? "m4a" : audioBlob.type.includes("ogg") ? "ogg" : "webm"));
@@ -230,7 +235,8 @@ export default function RoomWorkspace() {
         } catch (err) { alert(err instanceof Error ? err.message : "Voice upload failed"); }
       };
 
-      mediaRecorder.start();
+      mediaRecorder.start(1000);
+      recordingLimit.current = setTimeout(() => { if(mediaRecorder.state==="recording"){mediaRecorder.stop();stream.getTracks().forEach(t=>t.stop());setIsRecording(false);} }, 60000);
       setIsRecording(true);
     } catch (err) {
       alert("Microphone access denied or unavailable.");
@@ -238,6 +244,7 @@ export default function RoomWorkspace() {
   };
 
   const stopRecording = () => {
+    if (recordingLimit.current) clearTimeout(recordingLimit.current);
     if (mediaRecorderRef.current && isRecording) {
       mediaRecorderRef.current.stop();
       mediaRecorderRef.current.stream.getTracks().forEach(t => t.stop());
@@ -288,7 +295,7 @@ export default function RoomWorkspace() {
     }
   };
 
-  if (isLoading && !room) return <div className="min-h-screen flex items-center justify-center font-mono">CONNECTING TO SECURE SOCKET...</div>;
+  if (isLoading && !room) return <div className="min-h-screen flex items-center justify-center font-mono">Connecting to room…</div>;
 
   if (error && !room) return (
     <div className="min-h-screen flex flex-col items-center justify-center text-center p-4">
@@ -318,7 +325,7 @@ export default function RoomWorkspace() {
              </div>
              <input type="text" placeholder="CODENAME" maxLength={24} value={username} onChange={e => setUsername(e.target.value)} required className="w-full p-4 rounded-xl bg-black/50 border border-border focus:border-brand outline-none text-center font-mono tracking-widest transition-all" />
              {room?.password && (
-               <input type="password" placeholder="ROOM PASSWORD" value={password} onChange={e => setPassword(e.target.value)} required className="w-full p-4 rounded-xl bg-black/50 border border-border focus:border-brand outline-none text-center font-mono tracking-widest transition-all" />
+               <input type="password" maxLength={128} placeholder="ROOM PASSWORD" value={password} onChange={e => setPassword(e.target.value)} required className="w-full p-4 rounded-xl bg-black/50 border border-border focus:border-brand outline-none text-center font-mono tracking-widest transition-all" />
              )}
              {error && <p className="text-red-400 text-sm font-semibold">{error}</p>}
              <button type="submit" className="w-full py-4 mt-4 rounded-xl bg-foreground text-background font-bold tracking-widest hover:bg-white hover:scale-[1.02] active:scale-95 transition-all shadow-lg">Authenticate</button>
@@ -407,15 +414,13 @@ export default function RoomWorkspace() {
                           {msg.type === 'voice' && !isDeleted && (
                             <div className="flex items-center gap-2">
                               <Mic size={16} />
-                              <audio controls src={`${apiUrl}/api/download/${msg.content}?inline=1`} className="h-8 max-w-[200px]" />
+                              <RoomAttachment code={msg.content} token={userToken} voice name="Voice message" />
                             </div>
                           )}
                           {msg.type === 'file' && !isDeleted && (
                             <div className="flex items-center gap-3 bg-black/50 p-2 rounded">
                               <FileText size={16} />
-                              <a href={`${apiUrl}/api/download/${JSON.parse(msg.content).code}`} download={JSON.parse(msg.content).name} className="underline hover:text-white transition-colors">
-                                {JSON.parse(msg.content).name}
-                              </a>
+                              <RoomAttachment code={JSON.parse(msg.content).code} token={userToken} name={JSON.parse(msg.content).name}/>
                             </div>
                           )}
                           
@@ -464,13 +469,13 @@ export default function RoomWorkspace() {
 
             <form onSubmit={handleSendMessage} className="flex gap-2">
               <label title="Attach file" className="cursor-pointer p-3 bg-brand/10 text-brand rounded"><Upload size={20}/><input type="file" className="hidden" onChange={handleFileUpload}/></label>
-              <input type="text" placeholder="TERMINAL INPUT..." maxLength={2000} value={chatMessage} onChange={handleTyping} className="flex-1 min-w-0 px-4 py-3 rounded bg-[#050505] border border-border focus:border-brand outline-none placeholder:text-foreground/20 text-sm" />
+              <input type="text" placeholder="Write a message…" maxLength={2000} value={chatMessage} onChange={handleTyping} className="flex-1 min-w-0 px-4 py-3 rounded bg-[#050505] border border-border focus:border-brand outline-none placeholder:text-foreground/20 text-sm" />
               {isRecording ? (
-                <button type="button" onClick={stopRecording} className="p-3 bg-red-500/20 text-red-500 border border-red-500 rounded animate-pulse"><Square size={20}/></button>
+                <button type="button" aria-label="Stop voice recording" onClick={stopRecording} className="p-3 bg-red-500/20 text-red-500 border border-red-500 rounded animate-pulse"><Square size={20}/></button>
               ) : (
-                <button type="button" onClick={startRecording} className="p-3 bg-brand/10 text-brand border border-brand/30 rounded hover:bg-brand/20"><Mic size={20}/></button>
+                <button type="button" title="Record voice (max 60 seconds)" aria-label="Record voice message" onClick={startRecording} className="p-3 bg-brand/10 text-brand border border-brand/30 rounded hover:bg-brand/20"><Mic size={20}/></button>
               )}
-              <button type="submit" disabled={!chatMessage.trim()} className="p-3 bg-brand text-black rounded disabled:opacity-50 hover:bg-brand-hover font-bold"><Send size={20}/></button>
+              <button type="submit" aria-label="Send message" disabled={!chatMessage.trim()} className="p-3 bg-brand text-black rounded disabled:opacity-50 hover:bg-brand-hover font-bold"><Send size={20}/></button>
             </form>
           </div>
         </section>
@@ -478,23 +483,22 @@ export default function RoomWorkspace() {
         {/* Media/Files Section */}
         <section className="w-80 hidden lg:flex flex-col bg-black">
           <div className="p-4 border-b border-border text-brand font-black uppercase tracking-widest text-sm flex justify-between items-center shadow-[0_4px_10px_rgba(0,0,0,0.5)] z-10">
-            Datacenter
+            Room files
             <label className="cursor-pointer bg-brand/10 hover:bg-brand hover:text-black transition-colors px-2 py-1 rounded border border-brand text-xs flex items-center gap-1">
                <Upload size={12}/> SEND
                <input type="file" className="hidden" onChange={handleFileUpload} />
             </label>
           </div>
+          <div className="px-4 py-2 text-xs text-foreground/50">{room.usage?.attachments ?? 0}/20 attachments · {((room.usage?.bytes ?? 0)/1048576).toFixed(2)}/16 MiB</div>
           <div className="flex-1 overflow-y-auto p-4 space-y-2">
-             {room?.files?.length === 0 && <p className="text-xs text-foreground/40 text-center mt-10 uppercase">No Data Uploaded</p>}
+             {room?.files?.length === 0 && <p className="text-xs text-foreground/40 text-center mt-10 uppercase">No shared files yet</p>}
              {room?.files?.map((f: any, i: number) => (
                <div key={i} className="flex flex-col p-3 bg-[#050505] border border-border rounded-lg gap-2 group hover:border-brand/50 transition-colors">
                  <div className="truncate text-xs flex items-center gap-2">
                    <ImageIcon size={14} className="text-brand shrink-0"/> 
                    <span className="truncate">{f.name}</span>
                  </div>
-                 <a href={`${apiUrl}/api/download/${f.code}`} download={f.name} className="w-full py-1 text-center bg-brand/10 text-brand text-xs font-bold rounded opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-1">
-                   <Download size={12}/> DOWNLOAD
-                 </a>
+                 <RoomAttachment code={f.code} token={userToken} name={f.name}/>
                </div>
              ))}
           </div>

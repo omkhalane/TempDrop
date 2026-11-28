@@ -1,5 +1,6 @@
 const MAX_BYTES = 8 * 1024 * 1024;
 const MAX_ROOM_BYTES = 16 * 1024 * 1024;
+const LIMITS = {transferBytes:MAX_BYTES,filesPerTransfer:10,roomBytes:MAX_ROOM_BYTES,roomAttachments:20,roomMembers:12,roomMessages:100,messageCharacters:2000,textCharacters:100000,passwordCharacters:128,transferSeconds:[300,600,1800,3600,43200,86400],roomMinutes:[60,360,1440],createPerMinute:6,apiPerMinute:100,workerRequestsPerDay:100000};
 const CODE = /^[A-F0-9]{16}$/;
 const random = (n = 8) => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => b.toString(16).padStart(2, "0")).join("").toUpperCase();
 const json = (data, status = 200) => Response.json(data, {status, headers: {"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
@@ -55,6 +56,14 @@ export default {
       const ip = req.headers.get("CF-Connecting-IP") || "local";
       const creating = req.method === "POST" && ((path[1] === "upload") || (path[1] === "room" && path.length === 2));
       if (!(await (creating ? env.CREATE_LIMIT : env.API_LIMIT).limit({key:ip})).success) return fail("Rate limit reached; retry later",429);
+      if (path[1] === "status" && path.length === 2 && req.method === "GET") {
+        const start=Date.now();
+        try {
+          const response=await env.DROPS.get(env.DROPS.idFromName("tempdrop-status-v1")).fetch(new Request(new URL("/probe",url)));
+          const probe=await response.json();
+          return json({ok:response.ok&&probe.ok,checkedAt:probe.checkedAt,apiCheckedAt:Date.now(),latencyMs:Date.now()-start,checks:{api:true,rateLimit:true,...probe.checks},limits:LIMITS},response.ok&&probe.ok?200:503);
+        } catch { return json({ok:false,apiCheckedAt:Date.now(),latencyMs:Date.now()-start,checks:{api:true,rateLimit:true,storageRead:false,storageWrite:false,alarm:null},limits:LIMITS},503); }
+      }
       let code, action;
       if (path[1] === "upload" && path.length === 2 && req.method === "POST") {
         const room = req.headers.get("X-Room-Code");
@@ -95,7 +104,7 @@ export class Drop {
     }
   }
   async writeFiles(files, form, encrypted) {
-    if (!files.length || files.length>10 || files.reduce((n,f)=>n+f.size,0)>MAX_BYTES) throw new Error("Upload exceeds 8 MiB limit (maximum 10 files)");
+    if (!files.length || files.length>10 || files.some(f=>f.size===0) || files.reduce((n,f)=>n+f.size,0)>MAX_BYTES) throw new Error("Upload exceeds 8 MiB limit (maximum 10 files)");
     const encryption=form.getAll("encryption");
     if (encrypted && encryption.length!==files.length) throw new Error("Invalid encryption metadata");
     const entries=[];
@@ -125,6 +134,23 @@ export class Drop {
   }
   async handle(req) {
     const url=new URL(req.url), code=url.searchParams.get("objectCode"), parts=url.pathname.split("/").filter(Boolean), action=parts[0], method=req.method;
+    if(action==="probe" && method==="GET"){
+      if(this.probe && Date.now()-this.probe.checkedAt<60000)return json(this.probe,this.probe.ok?200:503);
+      const checks={storageRead:false,storageWrite:false,alarm:null};
+      try{
+        checks.storageRead=this.sql.exec("SELECT 1 AS ok").toArray()[0].ok===1;
+        this.sql.exec("CREATE TABLE IF NOT EXISTS health_probe (id INTEGER PRIMARY KEY, data TEXT)");
+        this.ctx.storage.transactionSync(()=>{
+          const value=random();
+          this.sql.exec("INSERT OR REPLACE INTO health_probe VALUES(1,?)",value);
+          checks.storageWrite=this.sql.exec("SELECT data FROM health_probe WHERE id=1").toArray()[0].data===value;
+          this.sql.exec("DELETE FROM health_probe");
+        });
+      }catch{}
+      try{await this.ctx.storage.getAlarm();checks.alarm=true;}catch{checks.alarm=false;}
+      this.probe={ok:Object.values(checks).every(v=>v===true),checks,checkedAt:Date.now()};
+      return json(this.probe,this.probe.ok?200:503);
+    }
     let s=this.load();
     if(s && s.expiresAt<=Date.now()){this.clear();s=null;}
     if (action==="create-transfer" || action==="create-room") {
@@ -132,6 +158,7 @@ export class Drop {
       if(s) return fail("Code collision, please retry",409);
       const form=await boundedForm(req), password=str(form,"password");
       if(password.length>128) return fail("Password too long");
+      if(password && password.length<8) return fail("Password must contain at least 8 characters");
       const p=await protection(password);
       const transfer=action==="create-transfer";
       const duration=Number(str(form,transfer?"expiration":"duration") || (transfer?300:1440));
@@ -139,7 +166,12 @@ export class Drop {
       const expiresAt=Date.now()+duration*(transfer?1000:60000);
       const encrypted=str(form,"isEncrypted")==="true";
       if(encrypted&&!password) return fail("Encryption requires a password");
-      const entries=transfer?await this.writeFiles(asFiles(form),form,encrypted):[];
+      const inputFiles=asFiles(form);
+      if(transfer && str(form,"textContent")==="true"){
+        if(inputFiles.length!==1||inputFiles[0].size>400016) return fail("Text limit: 100,000 characters",413);
+        if(!encrypted && (await inputFiles[0].text()).length>100000) return fail("Text limit: 100,000 characters",413);
+      }
+      const entries=transfer?await this.writeFiles(inputFiles,form,encrypted):[];
       if(this.load()) return fail("Code collision, please retry",409);
       await this.ctx.storage.setAlarm(expiresAt);
       if(this.load()) return fail("Code collision, please retry",409);
@@ -155,6 +187,7 @@ export class Drop {
       if(!["GET","POST"].includes(method)) return fail("Method not allowed",405);
       if(s.kind==="room") {
         if(action!=="download" || !parts[1]) return fail("Not found",404);
+        if(!s.users.some(u=>u.token===token(req))) return fail("Room membership required",401);
         return this.download(s.attachments.find(f=>f.id===parts[1]),url.searchParams.get("inline")==="1");
       }
       let password="";
@@ -177,7 +210,7 @@ export class Drop {
       const me=user();
       if(!me) return json({password:!!s.p,expiresAt:s.expiresAt,authenticated:false});
       return json({password:!!s.p,expiresAt:s.expiresAt,authenticated:true,username:me.username,
-        users:s.users.map(({username,avatar})=>({username,avatar})),messages:s.messages,files:s.files,
+        users:s.users.map(({username,avatar})=>({username,avatar})),messages:s.messages,files:s.files,usage:{attachments:s.attachments.length,bytes:s.attachments.reduce((n,f)=>n+f.size,0)},
         typingUsers:Object.fromEntries(Object.entries(s.typingUsers).filter(([,t])=>Date.now()-t<5000))});
     }
     if(action==="room" && parts[1]==="join" && method==="POST") {

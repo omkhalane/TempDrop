@@ -22,6 +22,19 @@ export default function Home() {
   const [copied, setCopied] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
   const [textContent, setTextContent] = useState("");
+  const [uploadError, setUploadError] = useState("");
+  const [expiresAt, setExpiresAt] = useState(0);
+  const [now, setNow] = useState(0);
+  const fileBytes = files.reduce((n, f) => n + f.size, 0);
+  const addFiles = useCallback((incoming: File[]) => {
+    setUploadError("");
+    setFiles(previous => {
+      const combined = [...previous, ...incoming.filter(f => !previous.some(p => p.name===f.name && p.size===f.size && p.lastModified===f.lastModified))];
+      if (combined.some(f=>!f.size) || combined.length>10 || combined.reduce((n,f)=>n+f.size,0)>8*1024*1024-160) return previous;
+      return combined;
+    });
+  }, []);
+  useEffect(() => { const tick=()=>setNow(Date.now()); tick(); const id=setInterval(tick,1000); return ()=>clearInterval(id); }, []);
   
   // Options
   const [password, setPassword] = useState("");
@@ -44,8 +57,10 @@ export default function Home() {
     if (sendMode === "media" && files.length === 0) return;
     if (sendMode === "text" && !textContent.trim()) return;
 
-    if (isEncrypted && !password) { alert("Set a password to enable encryption."); return; }
-    if (files.length > 10 || files.reduce((n, f) => n + f.size, 0) > 8 * 1024 * 1024 - 160) { alert("Choose up to 10 files, 8 MiB total."); return; }
+    setUploadError("");
+    if (password && password.length < 8) { setUploadError("Use at least 8 characters for your password."); return; }
+    if (isEncrypted && !password) { setUploadError("Set a password to enable encryption."); return; }
+    if (sendMode === "media" && (files.length > 10 || fileBytes > 8 * 1024 * 1024 - 160)) { setUploadError("Choose up to 10 nonempty files, 8 MiB total."); return; }
     setIsUploading(true);
     setUploadProgress(0);
     
@@ -82,7 +97,7 @@ export default function Home() {
         formData.append("requiresPassword", "true");
       }
 
-      const data = await new Promise<{ code: string }>((resolve, reject) => {
+      const data = await new Promise<{ code: string; expiresAt: number }>((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         xhr.open("POST", `${apiUrl}/api/upload`);
         xhr.timeout = 120000;
@@ -101,7 +116,7 @@ export default function Home() {
         xhr.send(formData);
       });
       setUploadProgress(100);
-      setResultCode(data.code);
+      setResultCode(data.code); setExpiresAt(data.expiresAt);
       
       addTransfer({
         code: data.code,
@@ -112,7 +127,7 @@ export default function Home() {
 
     } catch (error) {
       console.error(error);
-      alert(error instanceof Error ? error.message : "Failed to upload");
+      setUploadError(error instanceof Error ? error.message : "Failed to upload");
     } finally {
       setTimeout(() => {
         setIsUploading(false);
@@ -139,18 +154,18 @@ export default function Home() {
 
     const droppedFiles = Array.from(e.dataTransfer.files);
     if (droppedFiles.length > 0) {
-      setFiles(prev => [...prev, ...droppedFiles]);
+      if (droppedFiles.some(f=>!f.size) || files.length+droppedFiles.length>10 || fileBytes+droppedFiles.reduce((n,f)=>n+f.size,0)>8*1024*1024-160) setUploadError("Choose up to 10 nonempty files within 8 MiB."); else addFiles(droppedFiles);
     }
-  }, [mode, sendMode, isUploading, resultCode]);
+  }, [mode, sendMode, isUploading, resultCode, files.length, fileBytes, addFiles]);
 
   // Remove individual file
   const removeFile = (index: number) => {
     setFiles(files.filter((_, i) => i !== index));
   };
 
-  const copyLink = () => {
+  const copyLink = async () => {
     const link = `${window.location.origin}/?code=${resultCode}`;
-    navigator.clipboard.writeText(link);
+    try { await navigator.clipboard.writeText(link); } catch { setUploadError("Clipboard unavailable. Copy the displayed code manually."); return; }
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
@@ -163,7 +178,7 @@ export default function Home() {
   // Receive Logic
   const handleReceive = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!receiveCode || receiveCode.length !== 16) return;
+    if (!/^[A-F0-9]{16}$/.test(receiveCode)) { setReceiveError("Enter a valid 16-character hexadecimal code."); return; }
     
     setIsSearching(true);
     setReceiveError(null);
@@ -247,7 +262,7 @@ export default function Home() {
         className="hidden" 
         ref={fileInputRef} 
         onChange={(e) => {
-          if (e.target.files) setFiles(prev => [...prev, ...Array.from(e.target.files!)]);
+          if (e.target.files) { const selected=Array.from(e.target.files); if(selected.some(f=>!f.size)||files.length+selected.length>10||fileBytes+selected.reduce((n,f)=>n+f.size,0)>8*1024*1024-160) setUploadError("Choose up to 10 nonempty files within 8 MiB."); else addFiles(selected); }
           if (fileInputRef.current) fileInputRef.current.value = '';
         }} 
       />
@@ -263,14 +278,14 @@ export default function Home() {
 
 
 
-      <main className="flex-1 flex flex-col items-center justify-start px-4 pt-16 pb-24 z-10 relative">
+      <main className="flex-1 flex flex-col items-center justify-start px-4 pt-12 pb-16 z-10 relative">
         <div className="absolute inset-0 bg-[url('/bg-modern.png')] bg-cover bg-center bg-no-repeat opacity-20 -z-20 pointer-events-none mix-blend-screen" />
         <div className="absolute inset-0 bg-gradient-to-b from-background via-background/90 to-background -z-10 pointer-events-none" />
         
-        <div className="text-center mb-12 relative">
+        <div className="text-center mb-8 relative">
           <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}>
-            <h1 className="text-5xl md:text-7xl font-bold tracking-tight mb-4">
-              Secure <span className="text-gradient">Transmission</span>
+            <h1 className="text-4xl md:text-6xl font-bold tracking-tight mb-4">
+              Share anything.<br/><span className="text-gradient">Keep it temporary.</span>
             </h1>
             <p className="text-foreground/50 text-lg md:text-xl max-w-xl mx-auto font-medium">
               Temporary file and text sharing with optional browser-side encryption.
@@ -282,7 +297,7 @@ export default function Home() {
           <div className="flex p-1 bg-foreground/5 rounded-2xl mb-10 border border-border">
             <button 
               onClick={() => setMode("send")}
-              className={`px-8 py-3 rounded-xl font-medium transition-all ${mode === "send" ? 'bg-background shadow-md' : 'text-foreground/60 hover:text-foreground'}`}
+              className={`px-4 sm:px-8 py-3 rounded-xl font-medium transition-all ${mode === "send" ? 'bg-background shadow-md' : 'text-foreground/60 hover:text-foreground'}`}
             >
               Send Securely
             </button>
@@ -299,11 +314,11 @@ export default function Home() {
           {mode === "send" && !resultCode && !isUploading && (
             <motion.div key="send" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} className="w-full max-w-2xl mx-auto">
               
-              <div className="glass p-8 rounded-[2rem] shadow-2xl relative overflow-hidden">
+              <div className="glass p-5 sm:p-8 rounded-[2rem] shadow-2xl relative overflow-hidden">
                 {/* Subtle top border glow */}
                 <div className="absolute top-0 left-1/2 -translate-x-1/2 w-1/2 h-[1px] bg-gradient-to-r from-transparent via-brand to-transparent opacity-50" />
                 {/* Media vs Text Toggle */}
-                <div className="flex gap-4 mb-6 border-b border-border pb-4">
+                <div className="flex flex-wrap gap-2 mb-6 border-b border-border pb-4">
                   <button onClick={() => setSendMode("media")} className={`flex items-center gap-2 px-4 py-2 rounded-lg font-medium transition-colors ${sendMode === "media" ? 'bg-brand/10 text-brand' : 'hover:bg-foreground/5'}`}>
                     <ImageIcon size={18} /> Media & Files
                   </button>
@@ -314,14 +329,16 @@ export default function Home() {
 
                 {sendMode === "media" ? (
                   <div className="space-y-4">
-                    <div 
+                    <button type="button" 
                       onClick={() => fileInputRef.current?.click()}
-                      className="border-2 border-dashed border-border rounded-2xl p-10 flex flex-col items-center justify-center text-center cursor-pointer hover:border-brand/50 hover:bg-brand/5 transition-all min-h-[200px]"
+                      className="w-full border-2 border-dashed border-border rounded-2xl p-10 flex flex-col items-center justify-center text-center cursor-pointer hover:border-brand/50 hover:bg-brand/5 transition-all min-h-[200px]"
                     >
                       <Upload size={32} className="text-foreground/40 mb-4" />
                       <h3 className="font-semibold text-lg mb-1">Click or drag files here</h3>
                       <p className="text-sm text-foreground/50">Supports all formats • Max 8 MiB total · 10 files</p>
-                    </div>
+                    </button>
+                    <div className="flex justify-between text-xs text-foreground/60"><span>{files.length} / 10 files</span><span>{(fileBytes/1048576).toFixed(2)} / 8 MiB</span></div>
+                    <progress className="w-full h-1 accent-brand" max={8388608} value={fileBytes} />
 
                     {files.length > 0 && (
                       <div className="bg-foreground/5 rounded-2xl p-4 max-h-48 overflow-y-auto space-y-2">
@@ -333,7 +350,7 @@ export default function Home() {
                             </div>
                             <div className="flex items-center gap-3 shrink-0">
                               <span className="text-foreground/50 text-xs">{(f.size / 1024 / 1024).toFixed(2)} MB</span>
-                              <button onClick={() => removeFile(i)} className="text-red-500 hover:text-red-600"><X size={16} /></button>
+                              <button aria-label={`Remove ${f.name}`} onClick={() => removeFile(i)} className="text-red-500 hover:text-red-600"><X size={16} /></button>
                             </div>
                           </div>
                         ))}
@@ -379,7 +396,7 @@ export default function Home() {
                     <div>
                       <label className="text-xs font-medium text-foreground/60 mb-1 block">Password Protect</label>
                       <input 
-                        type="password" placeholder="Optional password" value={password} maxLength={128} onChange={(e) => { setPassword(e.target.value); if (!e.target.value) setIsEncrypted(false); }}
+                        type="password" placeholder="Optional · 8+ characters" value={password} maxLength={128} onChange={(e) => { setPassword(e.target.value); if (!e.target.value) setIsEncrypted(false); }}
                         className="w-full p-3 rounded-xl bg-background border border-border outline-none text-sm"
                       />
                     </div>
@@ -394,9 +411,10 @@ export default function Home() {
                   )}
                 </div>
 
+                {uploadError && <p role="alert" className="mt-4 text-sm text-red-400">{uploadError}</p>}
                 <button 
                   onClick={handleUpload}
-                  disabled={sendMode === "media" ? files.length === 0 : !textContent.trim()}
+                  disabled={(sendMode === "media" ? files.length === 0 : !textContent.trim()) || (password.length>0 && password.length<8)}
                   className="w-full mt-6 py-4 rounded-xl bg-foreground text-background font-bold hover:opacity-90 disabled:opacity-50 transition-all text-lg"
                 >
                   Send transfer
@@ -413,7 +431,7 @@ export default function Home() {
                   
                   <form onSubmit={handleReceive} className="space-y-4">
                     <input 
-                      type="text" value={receiveCode} onChange={(e) => { setReceiveCode(e.target.value.toUpperCase()); setReceiveError(null); setRequiresPassword(false); setReceivePassword(""); }}
+                      type="text" value={receiveCode} onChange={(e) => { setReceiveCode(e.target.value.toUpperCase().replace(/[^A-F0-9]/g,"")); setReceiveError(null); setRequiresPassword(false); setReceivePassword(""); }}
                       placeholder="ENTER 16-CHARACTER CODE" maxLength={16}
                       className="w-full text-center text-base sm:text-lg font-bold tracking-wide p-4 rounded-xl bg-background border border-border focus:border-brand outline-none uppercase"
                     />
@@ -421,7 +439,7 @@ export default function Home() {
                     {requiresPassword && (
                       <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }}>
                         <input 
-                          type="password" value={receivePassword} onChange={(e) => setReceivePassword(e.target.value)}
+                          type="password" maxLength={128} value={receivePassword} onChange={(e) => setReceivePassword(e.target.value)}
                           placeholder="Password Required"
                           className="w-full text-center p-4 rounded-xl bg-background border border-border focus:border-brand outline-none"
                         />
@@ -430,7 +448,7 @@ export default function Home() {
 
                     {receiveError && <p className="text-red-500 text-sm font-medium">{receiveError}</p>}
                     
-                    <button type="submit" disabled={isSearching || receiveCode.length !== 16} className="w-full py-4 rounded-xl bg-foreground text-background font-bold disabled:opacity-50">
+                    <button type="submit" disabled={isSearching || !/^[A-F0-9]{16}$/.test(receiveCode)} className="w-full py-4 rounded-xl bg-foreground text-background font-bold disabled:opacity-50">
                       {isSearching ? "Searching..." : requiresPassword ? "Unlock" : "Find File"}
                     </button>
                   </form>
@@ -452,14 +470,16 @@ export default function Home() {
           {/* Upload Result State */}
           {resultCode && (
             <motion.div key="result" className="w-full max-w-xl mx-auto bg-card border border-border p-8 md:p-10 rounded-[2rem] shadow-2xl relative text-center">
-              <button onClick={() => { setResultCode(null); setFiles([]); setTextContent(""); }} className="absolute top-6 right-6 text-foreground/40 hover:text-foreground">
+              <button onClick={() => { setResultCode(null); setFiles([]); setTextContent(""); setUploadError(""); setPassword(""); setIsEncrypted(false); }} className="absolute top-6 right-6 text-foreground/40 hover:text-foreground">
                 <X size={24} />
               </button>
               <div className="w-16 h-16 rounded-full bg-green-500/10 text-green-500 flex items-center justify-center mx-auto mb-4">
                 <Check size={32} strokeWidth={2.5} />
               </div>
-              <h2 className="text-3xl font-bold mb-2">Ready to Share</h2>
-              <p className="text-foreground/60 text-sm mb-8">Files are securely stored and will self-destruct.</p>
+              <h2 className="text-3xl font-bold mb-2">Ready to share</h2>
+              {expiresAt>0 && <p className="mb-3 text-sm text-brand">{now>=expiresAt ? "Expired" : `Expires in ${Math.ceil((expiresAt-now)/60000)} min`}</p>}
+              {uploadError && <p role="alert" className="text-sm text-red-400">{uploadError}</p>}
+              <p className="text-foreground/60 text-sm mb-8">Share the code or QR link. Access ends at the expiry time.</p>
               
               <div className="flex flex-col md:flex-row gap-8 items-center justify-center bg-foreground/5 p-6 rounded-2xl mb-6">
                 <div className="flex-1">
