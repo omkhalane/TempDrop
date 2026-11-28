@@ -1,0 +1,20 @@
+name: Create sample TempDrop transfer
+on:
+  push:
+    branches: [test/sample-transfer]
+permissions:
+  contents: read
+jobs:
+  sample:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Upload harmless sample
+        run: |
+          set -euo pipefail
+          base=https://tempdrop.om-khalane-dev.workers.dev
+          printf '%s\n' 'Hello from ChatGPT! This is a sample TempDrop transfer. Your sharing service is working if you can read this.' > /tmp/hello.txt
+          response=$(curl --fail --silent --show-error --max-time 30 -F expiration=3600 -F textContent=true -F 'file=@/tmp/hello.txt;type=text/plain' "$base/api/upload")
+          code=$(jq -er '.code | select(test("^[A-F0-9]{16}$"))' <<<"$response")
+          curl --fail --silent --show-error "$base/api/download/$code?index=0" | grep -F 'Hello from ChatGPT!'
+          echo "SHARE_CODE=$code"
+          echo "SHARE_LINK=$base/?code=$code"
