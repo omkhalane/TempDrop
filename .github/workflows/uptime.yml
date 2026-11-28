@@ -1,0 +1,20 @@
+name: External read-only uptime
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Verify public health and status page
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=https://tempdrop.om-khalane-dev.workers.dev
+          curl --fail --silent --show-error --retry 2 --retry-all-errors --max-time 10 "$base/api/health" | jq -e '.ok == true'
+          curl --fail --silent --show-error --retry 2 --retry-all-errors --max-time 10 "$base/status" -o /dev/null
+          echo "Public endpoint reachable; sampled external check, not a full transfer test." >> "$GITHUB_STEP_SUMMARY"
