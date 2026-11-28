@@ -2,7 +2,7 @@
 import {readFile,writeFile} from "node:fs/promises";
 if(process.env.CONFIRM_WORKERS_FREE!=="yes")throw Error("Verify Workers Free in the dashboard, then set CONFIRM_WORKERS_FREE=yes.");
 const config=JSON.parse(await readFile("wrangler.jsonc","utf8"));
-const id=(name)=>{const v=process.env[name];if(v&&!/^[a-f0-9-]{32,36}$/i.test(v))throw Error("Invalid resource ID: "+name);return v;};
+const id=(name)=>{const v=process.env[name];if(v&&!(name==="OPERATIONS_KV_ID"?/^[a-f0-9]{32}$/i:/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i).test(v))throw Error("Invalid resource ID: "+name);return v;};
 const kv=id("OPERATIONS_KV_ID"),db=id("OPERATIONS_D1_ID");
 if(kv)config.kv_namespaces=[{binding:"OPERATIONS_KV",id:kv}];
 if(db)config.d1_databases=[{binding:"OPERATIONS_DB",database_name:"zerodrop-operations",database_id:db,migrations_dir:"ops/d1"}];
