@@ -63,7 +63,7 @@ export default function RoomPage() {
             </div>
             
             <h1 className="text-3xl font-bold mb-2">ZeroDrop Rooms</h1>
-            <p className="text-foreground/60 mb-8 text-sm">Temporary rooms with chat, voice and files. Up to 12 members and 16 MiB of attachments.</p>
+            <p className="text-foreground/60 mb-8 text-sm">Temporary rooms with chat, voice and files. Up to 12 members and 16 MiB of attachments.</p><div className="td-actions mb-4"><Link href="/encrypted-room" prefetch={false} className="td-secondary">Encrypted text room</Link><Link href="/group-call" prefetch={false} className="td-secondary">Group call</Link></div>
 
             <div className="space-y-4 mb-6 bg-foreground/5 p-5 rounded-2xl text-left">
               <div>

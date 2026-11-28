@@ -1,0 +1,11 @@
+// Shared-key encrypted text envelopes. The room key never enters API requests.
+export const hex=(bytes:Uint8Array)=>Array.from(bytes,x=>x.toString(16).padStart(2,"0")).join("");
+export const randomHex=(n:number)=>hex(crypto.getRandomValues(new Uint8Array(n)));
+function unhex(value:string){if(!/^(?:[a-f0-9]{2})+$/.test(value))throw Error("Invalid hexadecimal value");return Uint8Array.from(value.match(/../g)!,x=>parseInt(x,16));}
+function b64(value:Uint8Array){return btoa(String.fromCharCode(...value)).replaceAll("+","-").replaceAll("/","_").replace(/=+$/,"");}
+function unb64(value:string){return Uint8Array.from(atob(value.replaceAll("-","+").replaceAll("_","/")),x=>x.charCodeAt(0));}
+const aad=(room:string,name:string)=>new TextEncoder().encode(JSON.stringify(["zerodrop-room-v1",room,name]));
+export async function roomKey(value:string){if(!/^[a-f0-9]{64}$/.test(value))throw Error("Invalid room key");return crypto.subtle.importKey("raw",unhex(value),"AES-GCM",false,["encrypt","decrypt"]);}
+export async function sealMessage(key:CryptoKey,room:string,name:string,message:string){const bytes=new TextEncoder().encode(message);if(!message.trim()||bytes.length>1400)throw Error("Messages must be 1–1,400 UTF-8 bytes.");const iv=crypto.getRandomValues(new Uint8Array(12));const cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:aad(room,name)},key,bytes);return "zd1:"+hex(iv)+":"+b64(new Uint8Array(cipher));}
+export async function openMessage(key:CryptoKey,room:string,name:string,content:string){const m=content.match(/^zd1:([a-f0-9]{24}):([A-Za-z0-9_-]{22,1960})$/);if(!m)throw Error("Invalid envelope");const bytes=await crypto.subtle.decrypt({name:"AES-GCM",iv:unhex(m[1]),additionalData:aad(room,name)},key,unb64(m[2]));return new TextDecoder("utf-8",{fatal:true}).decode(bytes);}
+export function parseSpecialInvite(input:string,encrypted:boolean){let value=input.trim();try{value=new URL(value).hash.slice(1);}catch{value=value.replace(/^#/,"");}const [code,password,key,...extra]=value.split(".");if(extra.length||!/^[A-F0-9]{16}$/.test(code||"")||!/^[a-f0-9]{48}$/.test(password||"")||(encrypted?!/^[a-f0-9]{64}$/.test(key||""):key!==undefined))throw Error("Paste the complete invitation.");return {code,password,key};}

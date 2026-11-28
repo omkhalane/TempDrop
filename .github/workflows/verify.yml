@@ -24,7 +24,7 @@ jobs:
           name: dependency-audit
           path: npm-audit.json
       - run: npm run build
-      - run: node --experimental-strip-types --test tests/stream-unit.test.mjs tests/call-unit.test.mjs tests/provider-allowance.test.mjs tests/share-tools.test.mjs tests/local-media.test.mjs
+      - run: node --experimental-strip-types --test tests/stream-unit.test.mjs tests/call-unit.test.mjs tests/provider-allowance.test.mjs tests/share-tools.test.mjs tests/local-media.test.mjs tests/encrypted-room.test.mjs
       - name: Start local Worker and run API integration tests
         shell: bash
         run: |
@@ -47,6 +47,7 @@ jobs:
           done
           TEST_URL=http://127.0.0.1:8789 node --test tests/advanced.test.mjs
           TEST_URL=http://127.0.0.1:8789 node --test tests/workspace.test.mjs
+          TEST_URL=http://127.0.0.1:8789 node --test tests/special-rooms.test.mjs
           TEMPDROP_URL=http://127.0.0.1:8789 node cli/tempdrop.mjs status
           kill "$pid" 2>/dev/null || true
           npx --yes wrangler@4 dev --port 8791 --persist-to /tmp/tempdrop-quota-state --var QUOTA_SYSTEM_DAY:12 --var QUOTA_DEVICE_DAY:3 --var QUOTA_NETWORK_DAY:30 > /tmp/tempdrop-quota.log 2>&1 &
