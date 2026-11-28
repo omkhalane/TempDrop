@@ -17,6 +17,7 @@ export default function RoomWorkspace() {
 
   const [room, setRoom] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
+  const [info,setInfo]=useState("");
   const [isLoading, setIsLoading] = useState(true);
 
   // Join State
@@ -27,6 +28,9 @@ export default function RoomWorkspace() {
 
   // Chat State
   const [chatMessage, setChatMessage] = useState("");
+  const [editing,setEditing]=useState<string|null>(null);
+  const [mobileFiles,setMobileFiles]=useState(false);
+  const [uploading,setUploading]=useState(false);
   const sendingRef=useRef(false);
   const [replyTo, setReplyTo] = useState<any | null>(null);
   const [isTyping, setIsTyping] = useState(false);
@@ -170,13 +174,14 @@ export default function RoomWorkspace() {
       formData.append("content", chatMessage);
       if (replyTo) formData.append("replyTo", replyTo.id);
       
-      const response = await fetch(`${apiUrl}/api/room/${code}/message`, {
-        method: "POST",
+      const response = await fetch(`${apiUrl}/api/room/${code}/message${editing?"/"+editing:""}`, {
+        method: editing?"PATCH":"POST",
         headers: { "Authorization": `Bearer ${userToken}` },
         body: formData
       });
       if (!response.ok) throw new Error((await response.json()).error || "Message failed");
       setChatMessage("");
+      setEditing(null);
       setReplyTo(null);
       if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
       fetchRoom(true);
@@ -269,10 +274,11 @@ export default function RoomWorkspace() {
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!e.target.files?.length) return;
+    if (!e.target.files?.length || uploading) return;
     const file = e.target.files[0];
     e.target.value = "";
-    if (file.size > 8 * 1024 * 1024) { alert("Maximum attachment size is 8 MiB"); return; }
+    if (file.size===0||file.size > 8 * 1024 * 1024) { setError("Select a nonempty file up to 8 MiB."); return; }
+    setUploading(true);setError(null);
     try {
       const formData = new FormData();
       formData.append("file", file);
@@ -293,8 +299,8 @@ export default function RoomWorkspace() {
         fetchRoom(true);
       }
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Failed to upload file");
-    }
+      setError(err instanceof Error ? err.message : "Failed to upload file");
+    } finally {setUploading(false);}
   };
 
   if (isLoading && !room) return <div className="min-h-[65vh] flex items-center justify-center font-mono">Connecting to room…</div>;
@@ -344,7 +350,7 @@ export default function RoomWorkspace() {
   const typingUsers = Object.keys(room.typingUsers || {}).filter(u => u !== username);
 
   return (
-    <div className="min-h-[550px] h-[calc(100dvh-73px)] flex flex-col bg-background font-mono">
+    <div className="min-h-[480px] h-[calc(100dvh-90px)] flex flex-col bg-background font-mono">
       <header className="px-3 md:px-8 py-4 flex flex-wrap gap-2 items-center justify-between border-b border-border bg-background/80 backdrop-blur-md">
         <div className="flex flex-wrap items-center gap-3">
           <div className="font-bold tracking-widest text-lg text-foreground/80">Room: <span className="text-gradient break-all text-xs">{code}</span></div>
@@ -353,10 +359,11 @@ export default function RoomWorkspace() {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <button className="text-xs text-brand min-h-11 px-2" onClick={async () => { try { await navigator.clipboard.writeText(window.location.href); setError("Invite link copied."); } catch { setError("Clipboard unavailable. Copy the address manually."); } }}>Copy invite</button>
+          <button className="text-xs text-brand min-h-11 px-2" onClick={async () => { try { await navigator.clipboard.writeText(window.location.href); setError(null);setInfo("Invite link copied."); } catch { setError("Clipboard unavailable. Copy the address manually."); } }}>Copy invite</button>
           <div className="flex items-center gap-2 text-xs font-bold text-foreground/70">
             <Users size={16} /> {room?.users?.length} MEMBERS
           </div>
+          <button className="min-h-11 px-2 text-xs text-brand lg:hidden" aria-expanded={mobileFiles} onClick={()=>setMobileFiles(v=>!v)}>{mobileFiles?"Show chat":"Show files"}</button>
           {isAdmin && (
             <button onClick={destroyRoom} className="px-5 py-2 bg-red-500/10 border border-red-500/50 hover:bg-red-500 hover:text-white text-red-500 transition-all text-xs font-bold tracking-wider rounded-lg flex items-center gap-2 uppercase">
               <Trash2 size={14} /> Destruct
@@ -365,11 +372,12 @@ export default function RoomWorkspace() {
         </div>
       </header>
 
+      {info&&<p role="status" className="px-4 py-2 text-brand">{info}</p>}
       {error && <p role="alert" className="text-red-400 px-4 py-2">{error}</p>}
       <div className="flex-1 flex overflow-hidden">
         
         {/* Chat Section */}
-        <section className="flex-1 min-w-0 flex flex-col border-r border-border bg-[url('/bg-modern.png')] bg-cover bg-center relative">
+        <section className={(mobileFiles?"hidden lg:flex ":"flex ")+"flex-1 min-w-0 flex-col border-r border-border bg-[url('/bg-modern.png')] bg-cover bg-center relative"}>
           <div className="absolute inset-0 bg-background/95 backdrop-blur-sm -z-10" />
           <div role="log" aria-label="Room messages" aria-live="polite" className="flex-1 min-w-0 overflow-y-auto p-3 sm:p-6 space-y-6">
             {room?.messages?.map((msg: any) => {
@@ -388,14 +396,15 @@ export default function RoomWorkspace() {
                     <div className="px-3 py-1 border border-border bg-black rounded">{msg.content}</div>
                   ) : (
                     <>
-                      {!isMe && <span className="text-xs text-foreground/50 mb-1 ml-1">{msg.avatar} {msg.sender}</span>}
+                      {!isMe && <span className="text-xs text-foreground/75 mb-1 ml-1">{msg.avatar} {msg.sender}</span>}
                       
                       <div className="flex items-center gap-2 max-w-[85%]">
                         {isMe && !isDeleted && (
-                          <button aria-label="Delete message" onClick={() => deleteMessage(msg.id)} className="opacity-100 text-brand/40 hover:text-brand transition-opacity">
+                          <button aria-label="Delete message" onClick={() => deleteMessage(msg.id)} className="opacity-100 text-brand hover:text-brand transition-opacity">
                             <Trash2 size={16} />
                           </button>
                         )}
+                        {isMe&&!isDeleted&&msg.type==="text"&&<button aria-label="Edit message" className="text-brand min-h-9 px-2" onClick={()=>{setEditing(msg.id);setChatMessage(msg.content);setReplyTo(null);}}>Edit</button>}
                         {!isMe && !isDeleted && (
                            <button aria-label="Reply to message" onClick={() => setReplyTo(msg)} className="opacity-100 text-brand/40 hover:text-brand transition-opacity">
                              <Reply size={16} />
@@ -412,7 +421,9 @@ export default function RoomWorkspace() {
                             </div>
                           )}
 
-                          {msg.type === 'text' && <p className="break-all whitespace-pre-wrap">{msg.content}</p>}
+                          {msg.deleted?<p>Message deleted</p>:msg.type === 'text' && <p className="break-all whitespace-pre-wrap">{msg.content}</p>}
+                          {msg.editedAt&&!msg.deleted&&<small className="text-xs">Edited</small>}
+                          {msg.createdAt&&<small className="text-xs text-foreground/70">{new Date(msg.createdAt).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}</small>}
                           {msg.type === 'voice' && !isDeleted && (
                             <div className="flex items-center gap-2">
                               <Mic size={16} />
@@ -458,6 +469,8 @@ export default function RoomWorkspace() {
           </div>
 
           <div className="p-4 border-t border-border bg-black relative flex flex-col">
+            {editing&&<div className="flex justify-between items-center mb-2 text-sm">Editing message <button className="min-h-11 px-2" onClick={()=>{setEditing(null);setChatMessage("");}}>Cancel edit</button></div>}
+            {uploading&&<p role="status">Uploading attachment…</p>}
             {/* Reply Preview */}
             {replyTo && (
               <div className="flex items-center justify-between bg-brand/10 border-l-2 border-brand p-2 mb-2 rounded text-xs text-brand">
@@ -470,12 +483,12 @@ export default function RoomWorkspace() {
             )}
 
             <form onSubmit={handleSendMessage} className="flex gap-2">
-              <label title="Attach file" className="relative cursor-pointer p-3 bg-brand/10 text-brand rounded focus-within:ring-2 focus-within:ring-brand"><Upload size={20} aria-hidden/><input aria-label="Attach file" type="file" className="absolute inset-0 w-full opacity-0 cursor-pointer" onChange={handleFileUpload}/></label>
+              <label title="Attach file" className="relative cursor-pointer p-3 bg-brand/10 text-brand rounded focus-within:ring-2 focus-within:ring-brand"><Upload size={20} aria-hidden/><input aria-label="Attach file" disabled={uploading} type="file" className="absolute inset-0 w-full opacity-0 cursor-pointer" onChange={handleFileUpload}/></label>
               <input aria-label="Message" type="text" placeholder="Write a message…" maxLength={2000} value={chatMessage} onChange={handleTyping} className="flex-1 min-w-0 px-4 py-3 rounded bg-[#050505] border border-border focus:border-brand outline-none placeholder:text-foreground/60 text-sm" />
               {isRecording ? (
                 <button type="button" aria-label="Stop voice recording" onClick={stopRecording} className="p-3 bg-red-500/20 text-red-500 border border-red-500 rounded animate-pulse"><Square size={20}/></button>
               ) : (
-                <button type="button" title="Record voice (max 60 seconds)" aria-label="Record voice message" onClick={startRecording} className="p-3 bg-brand/10 text-brand border border-brand/30 rounded hover:bg-brand/20"><Mic size={20}/></button>
+                <button type="button" title="Record voice (max 60 seconds)" aria-label="Record voice message" disabled={uploading} onClick={startRecording} className="p-3 bg-brand/10 text-brand border border-brand/30 rounded hover:bg-brand/20"><Mic size={20}/></button>
               )}
               <button type="submit" aria-label="Send message" disabled={!chatMessage.trim()} className="p-3 bg-brand text-black rounded disabled:opacity-50 hover:bg-brand-hover font-bold"><Send size={20}/></button>
             </form>
@@ -483,17 +496,17 @@ export default function RoomWorkspace() {
         </section>
 
         {/* Media/Files Section */}
-        <section className="w-80 hidden lg:flex flex-col bg-black">
+        <section className={(mobileFiles?"flex w-full ":"hidden ")+"lg:flex lg:w-80 flex-col bg-black"}>
           <div className="p-4 border-b border-border text-brand font-black uppercase tracking-widest text-sm flex justify-between items-center shadow-[0_4px_10px_rgba(0,0,0,0.5)] z-10">
             Room files
-            <label className="cursor-pointer bg-brand/10 hover:bg-brand hover:text-black transition-colors px-2 py-1 rounded border border-brand text-xs flex items-center gap-1">
+            <label className="relative cursor-pointer bg-brand/10 hover:bg-brand hover:text-black transition-colors px-2 py-3 rounded border border-brand text-xs flex items-center gap-1 focus-within:ring-2">
                <Upload size={12}/> SEND
-               <input type="file" className="hidden" onChange={handleFileUpload} />
+               <input aria-label="Upload room file" type="file" disabled={uploading} className="absolute inset-0 w-full opacity-0 cursor-pointer" onChange={handleFileUpload} />
             </label>
           </div>
           <div className="px-4 py-2 text-xs text-foreground/50">{room.usage?.attachments ?? 0}/20 attachments · {((room.usage?.bytes ?? 0)/1048576).toFixed(2)}/16 MiB</div>
           <div className="flex-1 overflow-y-auto p-4 space-y-2">
-             {room?.files?.length === 0 && <p className="text-xs text-foreground/40 text-center mt-10 uppercase">No shared files yet</p>}
+             {room?.files?.length === 0 && <p className="text-xs text-foreground/70 text-center mt-10 uppercase">No shared files yet</p>}
              {room?.files?.map((f: any, i: number) => (
                <div key={i} className="flex flex-col p-3 bg-[#050505] border border-border rounded-lg gap-2 group hover:border-brand/50 transition-colors">
                  <div className="truncate text-xs flex items-center gap-2">
