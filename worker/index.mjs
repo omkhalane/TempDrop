@@ -1,6 +1,6 @@
 import {verificationState,validGrant,grantCookie,grantHeader,issueGrant,verifyChallenge,readChallenge} from "./security.mjs";
 import {analyticsState,ProviderCache,ResourceCache} from "./analytics.mjs";
-import {operatorAuthorized,runMaintenance,consumeMaintenance,integrationStatus} from "./maintenance.mjs";
+import {operatorAuthorized,runMaintenance,consumeMaintenance,integrationStatus,maintenanceHistory} from "./maintenance.mjs";
 import {StorageBudget,ProbeHistory} from "./operations.mjs";
 import {QuotaLedger,operationCost,quotaCookie,cookieHeader,quotaHeaders} from "./quota.mjs";
 const MAX_BYTES = 8 * 1024 * 1024;
@@ -60,7 +60,7 @@ export default {
     if (path[0] !== "api") return env.ASSETS.fetch(req);
     if (req.headers.has("origin") && req.headers.get("origin") !== url.origin) return fail("Cross-origin request blocked",403);
     if (path[1] === "health" && req.method === "GET") return json({ok:true,storage:"durable-objects",maxBytes:MAX_BYTES});
-    if(path[1]==="operator"&&path.length===2){if(req.method!=="GET")return fail("Method not allowed",405);try{if(!(await env.API_LIMIT.limit({key:"operator:"+(req.headers.get("CF-Connecting-IP")||"local")})).success)return fail("Too many requests",429);if(!await operatorAuthorized(req,env))return fail("Operator access unavailable",403);const r=await env.DROPS.get(env.DROPS.idFromName("zerodrop-storage-v1")).fetch("https://internal.invalid/storage-budget");return json({maintenance:env.TEMPDROP_PAUSED==="true",integrations:integrationStatus(env),storage:r.ok?await r.json():null});}catch{return fail("Operator data unavailable",503);}}
+    if(path[1]==="operator"&&path.length===2){if(req.method!=="GET")return fail("Method not allowed",405);try{if(!(await env.API_LIMIT.limit({key:"operator:"+(req.headers.get("CF-Connecting-IP")||"local")})).success)return fail("Too many requests",429);if(!await operatorAuthorized(req,env))return fail("Operator access unavailable",403);const r=await env.DROPS.get(env.DROPS.idFromName("zerodrop-storage-v1")).fetch("https://internal.invalid/storage-budget");return json({maintenance:env.TEMPDROP_PAUSED==="true",integrations:integrationStatus(env),storage:r.ok?await r.json():null,history:await maintenanceHistory(env)});}catch{return fail("Operator data unavailable",503);}}
     try {
       const ip = req.headers.get("CF-Connecting-IP") || "local";
       const viewing=req.method==="GET"&&path.length===2&&["status","quota","security","provider","operations","resources"].includes(path[1]);
