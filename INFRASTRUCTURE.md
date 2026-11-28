@@ -42,3 +42,6 @@ Cloudflare references:
 - https://developers.cloudflare.com/workers/observability/logs/workers-logs/
 - https://developers.cloudflare.com/queues/platform/pricing/
 - https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/
+
+### Optional legacy and namespace-wide inventory
+Configure the Worker secret CLOUDFLARE_INVENTORY_TOKEN with the narrowest supported Workers read permission and the CLOUDFLARE_DROPS_NAMESPACE_ID variable with the actual Drop namespace ID. The existing account ID is also required. The optional scanner requests ten objects per maintenance interval, samples objects with stored data only, and uses a durable pagination cursor; a completed pass is cached for a day. It stops a pass after 500 pages or seven days. A traversal can be incomplete and samples are not simultaneous; failed objects and the measured/listed counts are reported separately. No IDs, raw cursors or credentials are returned by the public API. It is not a cross-account billing total and does not alter admission reservations. Leave disabled until the token, namespace and free-tier headroom are verified.
