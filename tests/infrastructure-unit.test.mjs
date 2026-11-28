@@ -18,7 +18,7 @@ test("inventory reconciles bounded private samples, deduplicates and never relea
  assert.deepEqual(await budget.reconcile(nowBucket()),{checked:8,failed:0});
  assert.equal(calls.length,8);assert.equal(calls[0][1],"https://internal.invalid/storage-sample");
  assert.deepEqual(await budget.reconcile(nowBucket()),{skipped:true});
- const inventory=budget.inventory(Date.now());assert.equal(inventory.recent,8);assert.equal(inventory.physical,32768);assert.equal(inventory.empty,8);assert.equal(budget.snapshot(Date.now()).reservedBytes,100);assert.ok(!JSON.stringify(inventory).includes(calls[0][0]));db.close();
+ const inventory=budget.inventory(Date.now());assert.equal(inventory.recent,8);assert.equal(inventory.physical,32768);assert.equal(inventory.empty,8);assert.equal(budget.snapshot(Date.now()).reservedBytes,100);const cleanup=await budget.recordCleanup(new Request("https://internal.invalid/storage-cleanup",{method:"POST",body:JSON.stringify({objectId:calls[0][0],kind:"expired"})}));assert.equal(cleanup.status,200);assert.equal(budget.inventory(Date.now()).expiryCleanups,1);assert.ok(!JSON.stringify(inventory).includes(calls[0][0]));db.close();
 });
 test("resource metrics fail independently and distinguish zero from missing",async()=>{
  const env={CLOUDFLARE_ACCOUNT_ID:"a".repeat(32),CLOUDFLARE_ANALYTICS_TOKEN:"secret"};
