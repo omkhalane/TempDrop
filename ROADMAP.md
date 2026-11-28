@@ -1,13 +1,9 @@
-# Engineering roadmap
+# ZeroDrop web roadmap
 
-Implemented in this release: authenticated WebSocket invalidation and presence, file request inboxes, basic snippet previews, CLI, appearance options, manifest and safe offline fallback.
+Scope: responsive web application and installable PWA only. No native Android, iOS or desktop apps, extension distribution or app-store fees. Existing internal Worker/storage identifiers retained.
 
-Remaining work: multi-file direct streaming/resume; QR camera scanning; trusted device and nearby discovery; TURN budget; voice/video/screen share; independently audited E2EE rooms; SDK/OpenAPI completeness, native clients, localization, manual assistive technology and real device tests; dependency remediation and load/incident metrics. No feature is declared complete without tests.
+Implemented: temporary cloud and direct ZIP sharing, Secret and Private Drop, client-held file keys and encrypted metadata, rooms with authenticated WebSocket notifications, file requests, snippets, media lab, sender controls, status and application quotas, maintenance gate, initial SDK/OpenAPI and cross-engine smoke coverage. Dependency upgrades merged in PR #10.
 
-Application-level daily/monthly quota enforcement, signed anonymous identity, IP budgets, global pause, and status dashboard added. Cloudflare account analytics integration requires separate read-only credentials and is not implemented. CAPTCHA/Turnstile is optional future hardening; no device fingerprinting.
+This release adds optional Turnstile verification, provider request analytics and configuration documentation. Live credentials are deferred; mock tests cannot prove live provider access. No paid service activated.
 
-Workspace polish: multi-file direct ZIP, live pause/resume and ETA, QR camera scanning where supported, local media conversion, image zoom, mobile workspace navigation, text sizing, multiline composer, emergency maintenance switch. Still pending: disk streaming and cross-connection resumption, real account telemetry, TURN, calls, native apps, advanced device discovery, security dependency remediation, and external/manual testing.
-
-ZeroDrop rebrand: public-facing product identity, shared blue design system, logo, install icons, social preview and brand guide. Infrastructure identifiers retained for continuity.
-
-Private Drop, encrypted file metadata, password rotation, bounded expiry extension, initial transfer SDK/OpenAPI and Firefox/WebKit smoke tests added. Full browser-device interoperability, room E2EE and independent review are still pending.
+Remaining: actual storage accounting and provider billing/DO storage/CPU/SQL telemetry, automatic rollback and historical uptime, large-file disk streaming and disconnected recovery, folder preservation, nearby pairing/trusted devices, calls and screen sharing, independently reviewed encrypted rooms, advanced chat/media tools, persistent opt-in history and notifications, settings/accessibility/localization, complete web API/SDK/MCP, PWA share target, cross-browser full regressions and physical/network/load/security testing. TURN/R2 are optional and disabled until separately approved and capped. Independent review remains an external requirement.

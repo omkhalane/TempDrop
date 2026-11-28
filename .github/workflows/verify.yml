@@ -56,6 +56,15 @@ jobs:
             sleep 2
           done
           QUOTA_TEST_URL=http://127.0.0.1:8791 node --test tests/quota.test.mjs
+          kill "$pid" 2>/dev/null || true
+          npx --yes wrangler@4 dev --port 8794 --persist-to /tmp/zerodrop-security-state --var TURNSTILE_SITE_KEY:test-site --var TURNSTILE_SECRET_KEY:test-secret > /tmp/zerodrop-security.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; cat /tmp/zerodrop-security.log' EXIT
+          for i in {1..90}; do
+            if curl --fail --silent http://127.0.0.1:8794/api/health; then break; fi
+            sleep 2
+          done
+          SECURITY_TEST_URL=http://127.0.0.1:8794 node --test tests/security.test.mjs
   browser:
     runs-on: ubuntu-latest
     timeout-minutes: 15
