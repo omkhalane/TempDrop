@@ -132,24 +132,67 @@ export class Drop {
       "Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'","Content-Length":String(f.size)
     }});
   }
+  async runProbe(){
+    // Only reachable via the dedicated, non-public status object. Never touches user rooms.
+    const checks={storageRead:false,storageWrite:false,alarm:null,upload:null,download:null,expiry:null,room:null,chat:null,attachment:null};
+    const code=random();
+    const call=async(path,method="GET",fields=null,auth=null)=>{
+      const target=new URL("https://internal.invalid/"+path);target.searchParams.set("objectCode",code);
+      const headers=auth?{Authorization:"Bearer "+auth}:{};
+      let body;
+      if(fields){body=new FormData();for(const [key,value] of Object.entries(fields)){if(value instanceof Blob)body.append(key,value,"probe.txt");else body.append(key,value);}}
+      return this.handle(new Request(target,{method,headers,body}));
+    };
+    try{
+      this.clear();await this.ctx.storage.deleteAlarm();
+      checks.storageRead=this.sql.exec("SELECT 1 AS ok").toArray()[0].ok===1;
+      this.sql.exec("CREATE TABLE IF NOT EXISTS health_probe (id INTEGER PRIMARY KEY, data TEXT)");
+      this.ctx.storage.transactionSync(()=>{
+        const value=random();this.sql.exec("INSERT OR REPLACE INTO health_probe VALUES(1,?)",value);
+        checks.storageWrite=this.sql.exec("SELECT data FROM health_probe WHERE id=1").toArray()[0].data===value;this.sql.exec("DELETE FROM health_probe");
+      });
+      checks.upload=false;
+      const upload=await call("create-transfer","POST",{file:new Blob(["tempdrop-health"]),expiration:"300"});
+      checks.upload=upload.status===201;
+      if(checks.upload){
+        checks.alarm=(await this.ctx.storage.getAlarm())!==null;
+        checks.download=false;const meta=await call("metadata");const download=await call("download");
+        checks.download=meta.ok&&download.ok&&(await download.text())==="tempdrop-health";
+        checks.expiry=false;const state=this.load();state.expiresAt=Date.now()-1;this.save(state);
+        checks.expiry=(await call("metadata")).status===404;
+      }
+      this.clear();await this.ctx.storage.deleteAlarm();
+      checks.room=false;
+      const created=await call("create-room","POST",{duration:"60"});
+      if(created.ok){
+        const admin=(await created.json()).adminToken;
+        const join=await call("room/join","POST",{username:"Probe",avatar:"🤖"});
+        checks.room=join.status===201;
+        if(join.ok){
+          const member=(await join.json()).token;
+          checks.chat=false;const message=await call("room/message","POST",{type:"text",content:"probe"},member);
+          const snapshot=await call("room","GET",null,member);
+          checks.chat=message.status===201&&snapshot.ok&&(await snapshot.json()).messages[0]?.content==="probe";
+          checks.attachment=false;const attachment=await call("attachment","POST",{file:new Blob(["probe"])},member);
+          if(attachment.ok){
+            const id=(await attachment.json()).code.split(".")[1];
+            const denied=await call("download/"+id);
+            const allowed=await call("download/"+id,"GET",null,member);
+            checks.attachment=denied.status===401&&allowed.ok&&(await allowed.text())==="probe";
+          }
+        }
+        checks.room=checks.room&&(await call("room","DELETE",null,admin)).ok;
+      }
+    }catch{}finally{try{this.clear();await this.ctx.storage.deleteAlarm();}catch{checks.storageWrite=false;}}
+    this.probe={ok:Object.values(checks).every(v=>v===true),checks,checkedAt:Date.now()};return this.probe;
+  }
   async handle(req) {
     const url=new URL(req.url), code=url.searchParams.get("objectCode"), parts=url.pathname.split("/").filter(Boolean), action=parts[0], method=req.method;
     if(action==="probe" && method==="GET"){
-      if(this.probe && Date.now()-this.probe.checkedAt<60000)return json(this.probe,this.probe.ok?200:503);
-      const checks={storageRead:false,storageWrite:false,alarm:null};
-      try{
-        checks.storageRead=this.sql.exec("SELECT 1 AS ok").toArray()[0].ok===1;
-        this.sql.exec("CREATE TABLE IF NOT EXISTS health_probe (id INTEGER PRIMARY KEY, data TEXT)");
-        this.ctx.storage.transactionSync(()=>{
-          const value=random();
-          this.sql.exec("INSERT OR REPLACE INTO health_probe VALUES(1,?)",value);
-          checks.storageWrite=this.sql.exec("SELECT data FROM health_probe WHERE id=1").toArray()[0].data===value;
-          this.sql.exec("DELETE FROM health_probe");
-        });
-      }catch{}
-      try{await this.ctx.storage.getAlarm();checks.alarm=true;}catch{checks.alarm=false;}
-      this.probe={ok:Object.values(checks).every(v=>v===true),checks,checkedAt:Date.now()};
-      return json(this.probe,this.probe.ok?200:503);
+      if(this.probe && Date.now()-this.probe.checkedAt<300000)return json(this.probe,this.probe.ok?200:503);
+      if(!this.probePending)this.probePending=this.runProbe().finally(()=>{this.probePending=null;});
+      const result=await this.probePending;
+      return json(result,result.ok?200:503);
     }
     let s=this.load();
     if(s && s.expiresAt<=Date.now()){this.clear();s=null;}

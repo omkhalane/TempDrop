@@ -42,7 +42,7 @@ npx --yes wrangler@4 dev --port 8787
 
 Open http://localhost:8787. In a second terminal run `node --test tests/api.test.mjs`. Rebuild the frontend when editing UI code. Tests target a local Worker by default; do not run against production without permission.
 
-Health check: `GET /api/health` (routing only). `/status` polls `GET /api/status` every minute when visible: a dedicated Durable Object performs a cached SQLite read/write/delete probe and checks alarm API access. No fabricated uptime, live provider quota or end-to-end availability guarantees.
+Health check: `GET /api/health` (routing only). `/status` polls `GET /api/status` every minute when visible: a dedicated Durable Object performs isolated synthetic uploads, downloads, expiry enforcement, alarm scheduling, room creation/deletion, chat, and authorized attachment checks, cached for five minutes. No fabricated uptime, live provider quota or end-to-end availability guarantees.
 
 ## Updating an existing deployment
 

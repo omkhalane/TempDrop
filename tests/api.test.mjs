@@ -7,7 +7,7 @@ const auth=(token)=>({Authorization:"Bearer "+token});
 const body=async(res,status)=>{assert.equal(res.status,status,await res.clone().text());return res.json();};
 test("health, password protected multi-file transfer, download and invalid code",async()=>{
   await body(await request("/api/health"),200);
-  const status=await body(await request("/api/status"),200);assert.equal(status.ok,true);assert.equal(status.checks.storageWrite,true);assert.equal(status.limits.transferBytes,8388608);
+  const status=await body(await request("/api/status"),200);assert.equal(status.ok,true);assert.equal(status.checks.storageWrite,true);for(const key of ["upload","download","expiry","room","chat","attachment","alarm"])assert.equal(status.checks[key],true,key);assert.equal(status.limits.transferBytes,8388608);
   const upload=form({password:"example secret",expiration:"300"});
   upload.append("file",new Blob(["hello"]), "a.txt");upload.append("file",new Blob(["world"]), "b.txt");
   const {code}=await body(await request("/api/upload",{method:"POST",body:upload}),201);
