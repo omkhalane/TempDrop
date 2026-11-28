@@ -24,6 +24,9 @@ ZeroDrop is a web-only product, including PWA support. Native apps and app-store
 
 ## Features and limits
 
+- Live Call (`/calls`): one-to-one WebRTC audio/video/screen sharing with explicit microphone/camera permissions, receive-only join, media controls, screen-track replacement, hang up and a symmetric DTLS fingerprint safety code for independent comparison. Temporary authenticated signaling reuses Direct Drop. No TURN, recording, group calling or cloud media storage; the signaling server is trusted unless peers compare the code out of band.
+- Capture Studio (`/capture`): local-only camera or screen recording, optional audio, 60-second/20 MiB limits, preview, download and discard. Screen/audio capture support depends on the browser. No upload occurs automatically.
+
 - Stream Drop (`/stream`) uses ordered WebRTC chunks, a bounded acknowledgement window, an incremental SHA-256 digest chain and a recipient-selected File System Access writer. Single file up to 2 GiB design limit, supported receiving browsers only; the test suite exercises smaller multi-window transfers with a simulated disk writer. No reconnect resume, TURN or cloud buffering. Interrupted uncommitted writes are aborted.
 - Direct Drop supports browser folder selection and preserves relative paths inside a ZIP, including single-file folders. Empty directories are not represented. ZIP CRC is calculated in bounded chunks; path traversal and conflicting archive entries are rejected.
 
