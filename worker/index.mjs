@@ -54,7 +54,7 @@ export default {
     if (path[1] === "health" && req.method === "GET") return json({ok:true,storage:"durable-objects",maxBytes:MAX_BYTES});
     try {
       const ip = req.headers.get("CF-Connecting-IP") || "local";
-      const creating = req.method === "POST" && ((path[1] === "upload") || (path[1] === "room" && path.length === 2));
+      const creating = req.method === "POST" && ((path[1] === "upload") || (path[1] === "room" && path.length === 2) || (path[1] === "direct" && path.length === 2));
       if (!(await (creating ? env.CREATE_LIMIT : env.API_LIMIT).limit({key:ip})).success) return fail("Rate limit reached; retry later",429);
       if (path[1] === "status" && path.length === 2 && req.method === "GET") {
         const start=Date.now();
@@ -65,7 +65,9 @@ export default {
         } catch { return json({ok:false,apiCheckedAt:Date.now(),latencyMs:Date.now()-start,checks:{api:true,rateLimit:true,storageRead:false,storageWrite:false,alarm:null},limits:LIMITS},503); }
       }
       let code, action;
-      if (path[1] === "transfer" && path.length === 3 && req.method === "DELETE") {code=path[2];action="/revoke-transfer";}
+      if (path[1] === "transfer" && path.length === 3 && ["GET","DELETE"].includes(req.method)) {code=path[2];action=req.method==="GET"?"/transfer-info":"/revoke-transfer";}
+      else if(path[1]==="direct"&&path.length===2&&req.method==="POST"){code=random();action="/create-direct";}
+      else if(path[1]==="direct"&&path.length===3){code=path[2];action="/direct";}
       else if (path[1] === "upload" && path.length === 2 && req.method === "POST") {
         const room = req.headers.get("X-Room-Code");
         if (room) {code=room;action="/attachment";}
@@ -198,6 +200,30 @@ export class Drop {
     }
     let s=this.load();
     if(s && s.expiresAt<=Date.now()){this.clear();s=null;}
+    if(action==="create-direct"&&method==="POST"){
+      if(s)return fail("Code collision",409);
+      const expiresAt=Date.now()+900000, sender=random(24), receiver=random(24);
+      await this.ctx.storage.setAlarm(expiresAt);
+      if(this.load())return fail("Code collision",409);
+      this.save({kind:"direct",expiresAt,sender,receiver,offer:null,answer:null});
+      return json({code,sender,receiver,expiresAt},201);
+    }
+    if(action==="direct"){
+      if(!s||s.kind!=="direct")return fail("Session expired",404);
+      const role=token(req)===s.sender?"sender":token(req)===s.receiver?"receiver":null;
+      if(!role)return fail("Invalid pairing invitation",401);
+      if(method==="GET")return json({expiresAt:s.expiresAt,offer:s.offer,answer:s.answer});
+      if(method==="DELETE"){this.clear();await this.ctx.storage.deleteAlarm();return json({ok:true});}
+      if(method!=="POST")return fail("Method not allowed",405);
+      const reader=req.body?.getReader();if(!reader)return fail("Missing signal");let size=0,raw="";const decoder=new TextDecoder();
+      try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>65536){await reader.cancel();return fail("Signal too large",413);}raw+=decoder.decode(value,{stream:true});}raw+=decoder.decode();}finally{reader.releaseLock();}
+      const signal=JSON.parse(raw),field=role==="sender"?"offer":"answer";
+      if(signal?.type!==field||typeof signal.sdp!=="string"||!signal.sdp.startsWith("v=0")||signal.sdp.length>60000)return fail("Invalid signal");
+      s=this.load();if(!s||s.kind!=="direct"||s.expiresAt<=Date.now()||token(req)!==s[role])return fail("Session expired",404);
+      if(s[field])return fail("Signal already submitted",409);
+      if(role==="receiver"&&!s.offer)return fail("Waiting for sender",409);
+      s[field]={type:field,sdp:signal.sdp};this.save(s);return json({ok:true});
+    }
     if (action==="create-transfer" || action==="create-room") {
       if(method!=="POST") return fail("Method not allowed",405);
       if(s) return fail("Code collision, please retry",409);
@@ -212,6 +238,10 @@ export class Drop {
       const encrypted=str(form,"isEncrypted")==="true";
       if(encrypted&&!password) return fail("Encryption requires a password");
       const inputFiles=asFiles(form);
+      const maxRaw=str(form,"maxDownloads"),maxDownloads=maxRaw===""?0:Number(maxRaw),sealed=str(form,"sealed")==="true";
+      if(transfer&&(![0,1,3,5,10].includes(maxDownloads)))return fail("Invalid download limit");
+      if(transfer&&sealed&&(inputFiles.length!==1||!password||encrypted||str(form,"textContent")==="true"||inputFiles[0].size>400032))return fail("Invalid sealed secret");
+      const title=str(form,"title").trim();if(title.length>80)return fail("Title too long");
       if(transfer && str(form,"textContent")==="true"){
         if(inputFiles.length!==1||inputFiles[0].size>400016) return fail("Text limit: 100,000 characters",413);
         if(!encrypted && (await inputFiles[0].text()).length>100000) return fail("Text limit: 100,000 characters",413);
@@ -228,12 +258,17 @@ export class Drop {
       if(this.load()) return fail("Code collision, please retry",409);
       const adminToken=random(24);
       this.ctx.storage.transactionSync(()=>{
-        this.save(transfer?{kind:"transfer",expiresAt,p,encrypted,adminToken,noteIndex,textContent:str(form,"textContent")==="true",files:this.storeFiles(entries)}:
+        this.save(transfer?{kind:"transfer",expiresAt,p,encrypted,adminToken,noteIndex,maxDownloads,downloads:[],sealed,title,textContent:str(form,"textContent")==="true",files:this.storeFiles(entries)}:
           {kind:"room",expiresAt,p,adminToken,users:[],messages:[],typingUsers:{},files:[],attachments:[]});
       });
       return json({code,adminToken,expiresAt},201);
     }
     if(!s) return fail("Not found or expired",404);
+    if(action==="transfer-info"&&method==="GET"){
+      if(s.kind!=="transfer")return fail("Not found",404);
+      if(!s.adminToken||token(req)!==s.adminToken)return fail("Sender authorization required",403);
+      return json({expiresAt:s.expiresAt,title:s.title||"",sealed:!!s.sealed,maxDownloads:s.maxDownloads||0,files:s.files.map((f,i)=>({filename:f.filename,size:f.size,downloads:s.downloads?.[i]||0}))});
+    }
     if(action==="revoke-transfer" && method==="DELETE"){
       if(s.kind!=="transfer")return fail("Not found",404);
       if(!s.adminToken||token(req)!==s.adminToken)return fail("Sender authorization required",403);
@@ -255,11 +290,13 @@ export class Drop {
         try{password=JSON.parse(raw).password;}catch{return fail("Invalid password");}
       }
       if(!await matches(password,s.p)) return fail("Password required or incorrect",401,{requiresPassword:true});
-      if(s.expiresAt<=Date.now()) return fail("Not found or expired",404);
-      if(action==="metadata") return json({expiresAt:s.expiresAt,isEncrypted:s.encrypted,textContent:s.textContent,noteIndex:s.noteIndex??(s.textContent?0:null),files:s.files.map(({id,...f})=>f)});
+      const current=this.load();if(!current||current.kind!=="transfer"||current.expiresAt<=Date.now())return fail("Not found or expired",404);s=current;
+      if(action==="metadata") return json({expiresAt:s.expiresAt,isEncrypted:s.encrypted,sealed:!!s.sealed,title:s.title||"",maxDownloads:s.maxDownloads||0,textContent:s.textContent,noteIndex:s.noteIndex??(s.textContent?0:null),files:s.files.map(({id,...f},i)=>({...f,downloads:s.downloads?.[i]||0}))});
       const index=Number(url.searchParams.get("index")||0);
       if(!Number.isSafeInteger(index)||index<0) return fail("Invalid file index");
-      return this.download(s.files[index]);
+      if(!s.files[index])return fail("File not found",404);
+      s.downloads??=[];const used=s.downloads[index]||0;if(s.maxDownloads&&used>=s.maxDownloads)return fail("Download limit reached",410);
+      const response=this.download(s.files[index]);if(response.ok){s.downloads[index]=used+1;if(s.sealed&&s.maxDownloads===1){this.clear();}else this.save(s);}return response;
     }
     if(s.kind!=="room") return fail("Not found",404);
     const user=()=>s.users.find(u=>u.token===token(req));
@@ -267,7 +304,7 @@ export class Drop {
       const me=user();
       if(!me) return json({password:!!s.p,expiresAt:s.expiresAt,authenticated:false});
       return json({password:!!s.p,expiresAt:s.expiresAt,authenticated:true,username:me.username,
-        users:s.users.map(({username,avatar})=>({username,avatar})),messages:s.messages,files:s.files,usage:{attachments:s.attachments.length,bytes:s.attachments.reduce((n,f)=>n+f.size,0)},
+        locked:!!s.locked,pinned:s.pinned||null,users:s.users.map(({username,avatar})=>({username,avatar})),messages:s.messages,files:s.files,usage:{attachments:s.attachments.length,bytes:s.attachments.reduce((n,f)=>n+f.size,0)},
         typingUsers:Object.fromEntries(Object.entries(s.typingUsers).filter(([,t])=>Date.now()-t<5000))});
     }
     if(action==="room" && parts[1]==="join" && method==="POST") {
@@ -277,6 +314,8 @@ export class Drop {
       if(!s||s.expiresAt<=Date.now()) return fail("Room expired",404);
       const username=str(form,"username").trim(), avatar=str(form,"avatar");
       if(!username||username.length>24||["__proto__","constructor","prototype"].includes(username.toLowerCase())||!["😎","🤖","👻","👽","🦊"].includes(avatar)) return fail("Invalid identity");
+      if(s.locked)return fail("Room is locked",403);
+      if((s.bannedNames||[]).includes(username.toLowerCase()))return fail("Name unavailable",403);
       if(s.users.length>=12) return fail("Room is full",409);
       if(s.users.some(u=>u.username.toLowerCase()===username.toLowerCase()) || s.messages.some(m=>m.sender.toLowerCase()===username.toLowerCase()) || s.attachments.some(f=>f.owner.toLowerCase()===username.toLowerCase())) return fail("Username already taken",409);
       const t=random(24);s.users.push({username,avatar,token:t});this.save(s);return json({token:t,username},201);
@@ -284,6 +323,16 @@ export class Drop {
     if(action==="room" && parts.length===1 && method==="DELETE") {
       if(token(req)!==s.adminToken) return fail("Admin access required",403);
       this.clear(); await this.ctx.storage.deleteAlarm();return json({ok:true});
+    }
+    if(action==="room"&&parts[1]==="admin"&&parts.length===2&&method==="POST"){
+      if(token(req)!==s.adminToken)return fail("Admin access required",403);
+      const form=await boundedForm(req);s=this.load();if(!s||s.kind!=="room"||s.expiresAt<=Date.now()||token(req)!==s.adminToken)return fail("Room expired or unauthorized",401);
+      const operation=str(form,"operation"),value=str(form,"value");
+      if(operation==="lock"){s.locked=value==="true";}
+      else if(operation==="pin"){if(value&&!s.messages.some(m=>m.id===value&&!m.deleted))return fail("Message not found",404);s.pinned=value||null;}
+      else if(operation==="kick"){if(!s.users.some(u=>u.username===value))return fail("Member not found",404);s.users=s.users.filter(u=>u.username!==value);delete s.typingUsers[value];s.bannedNames??=[];if(s.bannedNames.length<100)s.bannedNames.push(value.toLowerCase());}
+      else return fail("Unknown admin action");
+      this.save(s);return json({ok:true});
     }
     if(!user()) return fail("Join the room first",401);
     if(action==="room" && parts[1]==="leave" && parts.length===2 && method==="POST"){
@@ -315,7 +364,14 @@ export class Drop {
         if(type==="file"){finalContent=JSON.stringify({code:fileCode,name:f.filename,type:f.type});if(!s.files.some(x=>x.code===fileCode))s.files.push({code:fileCode,name:f.filename});}
       }
       s.messages.push({id:random(),createdAt:Date.now(),type,content:finalContent,sender:me.username,avatar:me.avatar,replyTo:s.messages.some(m=>m.id===replyTo)?replyTo:null,seenBy:[me.username]});
-      s.messages=s.messages.slice(-100);delete s.typingUsers[me.username];this.save(s);return json({ok:true},201);
+      s.messages=s.messages.slice(-100);if(s.pinned&&!s.messages.some(m=>m.id===s.pinned))s.pinned=null;delete s.typingUsers[me.username];this.save(s);return json({ok:true},201);
+    }
+    if(parts[1]==="reaction"&&parts.length===3&&method==="POST"){
+      const form=await boundedForm(req);s=this.load();if(!s||s.expiresAt<=Date.now()||!user())return fail("Room expired or unauthorized",401);
+      const m=s.messages.find(m=>m.id===parts[2]&&!m.deleted),emoji=str(form,"emoji"),name=user().username;
+      if(!m||!["👍","❤️","😂","🎉","😮","✅"].includes(emoji))return fail("Invalid reaction");
+      m.reactions??={};const names=m.reactions[emoji]||[];m.reactions[emoji]=names.includes(name)?names.filter(n=>n!==name):[...names,name].slice(0,12);
+      this.save(s);return json({ok:true});
     }
     if(parts[1]==="message" && parts.length===3 && method==="PATCH"){
       const form=await boundedForm(req);s=this.load();if(!s||s.expiresAt<=Date.now()||!user())return fail("Room expired or unauthorized",401);
@@ -327,6 +383,7 @@ export class Drop {
     if(parts[1]==="message" && parts.length===3 && method==="DELETE") {
       const m=s.messages.find(m=>m.id===parts[2]);if(!m)return fail("Message not found",404);
       if(m.sender!==user().username)return fail("Forbidden",403);
+      if(s.pinned===m.id)s.pinned=null;
       if(m.type!=="text"&&!m.deleted){
         const id=(m.type==="voice"?m.content:JSON.parse(m.content).code).split(".")[1];
         this.ctx.storage.transactionSync(()=>{this.sql.exec("DELETE FROM chunks WHERE file=?",id);s.attachments=s.attachments.filter(f=>f.id!==id);s.files=s.files.filter(f=>f.code!==code+"."+id);m.deleted=true;m.content="Message deleted";this.save(s);});
