@@ -24,7 +24,7 @@ jobs:
           name: dependency-audit
           path: npm-audit.json
       - run: npm run build
-      - run: node --experimental-strip-types --test tests/stream-unit.test.mjs
+      - run: node --experimental-strip-types --test tests/stream-unit.test.mjs tests/call-unit.test.mjs
       - name: Start local Worker and run API integration tests
         shell: bash
         run: |
@@ -102,6 +102,7 @@ jobs:
           TEST_URL=http://127.0.0.1:8792 node tests/private-browser.mjs
           TEST_URL=http://127.0.0.1:8792 node --test tests/sdk.test.mjs
           TEST_URL=http://127.0.0.1:8792 node tests/stream-browser.mjs
+          TEST_URL=http://127.0.0.1:8792 node tests/call-browser.mjs
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -143,7 +144,7 @@ jobs:
     steps:
       - name: Report production responses without writing user data
         run: |
-          for route in / /brand/og.png /brand/icon-192.png /brand/icon-512.png /workspace /media /direct /stream /secret /private /transfers /requests /snippets /manifest.webmanifest /sw.js /about /contact /donate /room /api/health /status /api/status; do
+          for route in / /brand/og.png /brand/icon-192.png /brand/icon-512.png /workspace /media /capture /calls /direct /stream /secret /private /transfers /requests /snippets /manifest.webmanifest /sw.js /about /contact /donate /room /api/health /status /api/status; do
             echo "=== $route ==="
             curl --max-time 15 --silent --show-error --location --output /tmp/response --write-out '%{http_code}\n' "https://tempdrop.om-khalane-dev.workers.dev$route" || true
             if [[ "$route" == /api/* && -f /tmp/response ]]; then head -c 2000 /tmp/response; echo; fi
