@@ -8,6 +8,11 @@ A statically exported Next.js UI and a same-origin Cloudflare Worker API run as 
 
 ## Features and limits
 
+- Authenticated hibernating WebSockets notify rooms of changes; online presence and reconnect with polling fallback. Mutations remain authenticated HTTP requests.
+- Receive-only file requests: public upload code, private owner credential, close/delete, 10 files / 8 MiB total per inbox.
+- Snippet studio with safe text/keyword and basic Markdown preview, one-hour sharing; dark/light/system/high contrast appearance controls; PWA manifest and offline fallback (no private cache).
+- Node 22+ CLI: `node cli/tempdrop.mjs send FILE`, `receive CODE OUTPUT`, `revoke CODE`, `status`. Optional `TEMPDROP_URL`, `TEMPDROP_PASSWORD`, `TEMPDROP_ADMIN_TOKEN` environment variables; use a trusted terminal. CLI is single-file only and encrypted transfers require the web client.
+
 - Direct Drop: one-file WebRTC transfers up to 128 MiB, consent, chunk backpressure, SHA-256 verification and speed. Google STUN; no TURN relay. Both peers stay online.
 - Secret Drop: random AES-256-GCM key in URL fragment, separate server access token, optional single retrieval. A trusted client is required; retrieval is consumed when bytes are issued.
 - Sender management: opt-in tab-local history, title, per-file retrieval limit and counters. Room reactions, pins, lock/remove members, search, export and QR invitation.
@@ -20,7 +25,7 @@ A statically exported Next.js UI and a same-origin Cloudflare Worker API run as 
 - File and text sharing, copyable links and QR codes, up to 10 files / 8 MiB per transfer (encrypted payload overhead counts).
 - 5 minutes to 24 hours expiry, password access control, optional browser AES-GCM encryption with per-file salt and IV.
 - Rooms lasting 1, 6 or 24 hours: 12 members, most recent 100 messages, 20 attachments / 16 MiB per room, replies, read receipts, typing status and voice recordings.
-- Room polling every 8 seconds when active, 30 seconds in background. No WebSockets or unlimited throughput claims.
+- Room WebSocket change notifications with polling fallback: 8 seconds active, 30 seconds background and 60 seconds when connected. No unlimited throughput claims.
 - 16-character random hexadecimal share codes, authenticated room mutations, server-side validation, request rate limits.
 - Room attachment downloads require an authenticated room member token.
 - Passwords are transmitted over HTTPS for access control and stored as salted PBKDF2 hashes. Optional client-side encryption is not a zero-knowledge guarantee; rooms and ordinary transfers are not end-to-end encrypted. Expiration blocks API access immediately; alarms schedule deletion, but provider backups and logs are subject to provider policy.

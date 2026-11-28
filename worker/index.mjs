@@ -54,7 +54,7 @@ export default {
     if (path[1] === "health" && req.method === "GET") return json({ok:true,storage:"durable-objects",maxBytes:MAX_BYTES});
     try {
       const ip = req.headers.get("CF-Connecting-IP") || "local";
-      const creating = req.method === "POST" && ((path[1] === "upload") || (path[1] === "room" && path.length === 2) || (path[1] === "direct" && path.length === 2));
+      const creating = req.method === "POST" && ((path[1] === "upload") || (path[1] === "room" && path.length === 2) || (path[1] === "direct" && path.length === 2) || path[1] === "request");
       if (!(await (creating ? env.CREATE_LIMIT : env.API_LIMIT).limit({key:ip})).success) return fail("Rate limit reached; retry later",429);
       if (path[1] === "status" && path.length === 2 && req.method === "GET") {
         const start=Date.now();
@@ -66,6 +66,8 @@ export default {
       }
       let code, action;
       if (path[1] === "transfer" && path.length === 3 && ["GET","DELETE"].includes(req.method)) {code=path[2];action=req.method==="GET"?"/transfer-info":"/revoke-transfer";}
+      else if(path[1]==="request"&&path.length===2&&req.method==="POST"){code=random();action="/create-request";}
+      else if(path[1]==="request"&&path.length>=3&&path.length<=5){code=path[2];action="/request"+(path.length>3?"/"+path.slice(3).join("/"):"");}
       else if(path[1]==="direct"&&path.length===2&&req.method==="POST"){code=random();action="/create-direct";}
       else if(path[1]==="direct"&&path.length===3){code=path[2];action="/direct";}
       else if (path[1] === "upload" && path.length === 2 && req.method === "POST") {
@@ -99,9 +101,13 @@ export class Drop {
   load() { const row=this.sql.exec("SELECT data FROM state WHERE id=1").toArray()[0]; return row?JSON.parse(row.data):null; }
   save(s) { this.sql.exec("INSERT OR REPLACE INTO state VALUES(1,?)",JSON.stringify(s)); }
   clear() { this.ctx.storage.transactionSync(()=>{this.sql.exec("DELETE FROM chunks");this.sql.exec("DELETE FROM state");}); }
-  async alarm() { const s=this.load(); if(s && s.expiresAt>Date.now()) await this.ctx.storage.setAlarm(s.expiresAt); else this.clear(); }
+  async alarm() { const s=this.load(); if(s && s.expiresAt>Date.now()) await this.ctx.storage.setAlarm(s.expiresAt); else {this.clear();this.notifyRoom();} }
+  notifyRoom(){const s=this.load();for(const ws of this.ctx.getWebSockets()){const t=ws.deserializeAttachment()?.token;if(!s||s.kind!=="room"||s.expiresAt<=Date.now()||!s.users.some(u=>u.token===t)){try{ws.close(1008,"Membership ended");}catch{}continue;}try{ws.send(JSON.stringify({type:"changed"}));}catch{}}}
+  webSocketMessage(ws,message){if(message==="ping"){const s=this.load();if(!s||s.kind!=="room"||s.expiresAt<=Date.now()||!s.users.some(u=>u.token===ws.deserializeAttachment()?.token)){ws.close(1008,"Membership ended");return;}ws.send("pong");}else ws.close(1008,"Unsupported message");}
+  webSocketClose(ws){try{ws.close(1000,"Closed");}catch{}this.notifyRoom();}
+  webSocketError(ws){try{ws.close(1011,"Connection error");}catch{}this.notifyRoom();}
   async fetch(req) {
-    try { return await this.handle(req); } catch(e) {
+    try { const response=await this.handle(req);const path=new URL(req.url).pathname;if(response.ok&&req.method!=="GET"&&(path.startsWith("/room")||path==="/attachment"))this.notifyRoom();return response; } catch(e) {
       if (e instanceof Error && /Upload exceeds|Missing form body/.test(e.message)) return fail(e.message,413);
       if(e instanceof SyntaxError || e instanceof TypeError || (e instanceof Error && /Invalid encryption metadata/.test(e.message)))return fail("Invalid request or encryption metadata",400);
       return fail("Request could not be completed",500);
@@ -200,6 +206,32 @@ export class Drop {
     }
     let s=this.load();
     if(s && s.expiresAt<=Date.now()){this.clear();s=null;}
+    if(action==="create-request"&&method==="POST"){
+      if(s)return fail("Code collision",409);
+      const f=await boundedForm(req),title=str(f,"title").trim(),description=str(f,"description").trim(),duration=Number(str(f,"expiration")||3600);
+      if(!title||title.length>80||description.length>500||![300,600,1800,3600,43200,86400].includes(duration))return fail("Invalid request details");
+      const expiresAt=Date.now()+duration*1000,adminToken=random(24);
+      await this.ctx.storage.setAlarm(expiresAt);if(this.load())return fail("Code collision",409);
+      this.save({kind:"request",title,description,expiresAt,adminToken,files:[],closed:false});return json({code,adminToken,expiresAt},201);
+    }
+    if(action==="request"){
+      if(!s||s.kind!=="request")return fail("Request expired or not found",404);
+      const owner=token(req)===s.adminToken,op=parts[1]||"";
+      if(method==="GET"&&!op)return json({title:s.title,description:s.description,expiresAt:s.expiresAt,closed:s.closed,remainingBytes:MAX_BYTES-s.files.reduce((n,f)=>n+f.size,0),remainingFiles:10-s.files.length,...(owner?{files:s.files.map(({id,filename,size,type})=>({id,filename,size,type}))}:{})});
+      if(method==="POST"&&op==="submit"&&parts.length===2){
+        if(s.closed)return fail("Request is closed",409);
+        const form=await boundedForm(req),entries=await this.writeFiles(asFiles(form),form,false);
+        s=this.load();if(!s||s.kind!=="request"||s.expiresAt<=Date.now())return fail("Request expired",404);
+        if(s.closed)return fail("Request is closed",409);
+        if(s.files.length+entries.length>10||[...s.files,...entries].reduce((n,f)=>n+f.size,0)>MAX_BYTES)return fail("Request storage limit reached",413);
+        this.ctx.storage.transactionSync(()=>{s.files.push(...this.storeFiles(entries));this.save(s);});return json({accepted:entries.length},201);
+      }
+      if(!owner)return fail("Owner authorization required",403);
+      if(method==="GET"&&op==="download"&&parts.length===3&&CODE.test(parts[2]))return this.download(s.files.find(f=>f.id===parts[2]));
+      if(method==="POST"&&op==="close"&&parts.length===2){s.closed=true;this.save(s);return json({ok:true});}
+      if(method==="DELETE"&&!op){this.clear();await this.ctx.storage.deleteAlarm();return json({ok:true});}
+      return fail("Not found",404);
+    }
     if(action==="create-direct"&&method==="POST"){
       if(s)return fail("Code collision",409);
       const expiresAt=Date.now()+900000, sender=random(24), receiver=random(24);
@@ -300,11 +332,19 @@ export class Drop {
     }
     if(s.kind!=="room") return fail("Not found",404);
     const user=()=>s.users.find(u=>u.token===token(req));
+    if(action==="room"&&parts[1]==="live"&&parts.length===2&&method==="GET"){
+      if(req.headers.get("Upgrade")?.toLowerCase()!=="websocket")return fail("WebSocket upgrade required",426);
+      const protocols=(req.headers.get("Sec-WebSocket-Protocol")||"").split(",").map(x=>x.trim());const t=protocols.find(x=>/^[A-F0-9]{48}$/.test(x));
+      if(!protocols.includes("tempdrop.v1")||!t||!s.users.some(u=>u.token===t))return fail("Room membership required",401);
+      if(this.ctx.getWebSockets().length>=24||this.ctx.getWebSockets(t).length>=3)return fail("Connection limit reached",429);
+      const pair=new WebSocketPair();const [client,server]=Object.values(pair);this.ctx.acceptWebSocket(server,[t]);server.serializeAttachment({token:t});this.notifyRoom();
+      return new Response(null,{status:101,webSocket:client,headers:{"Sec-WebSocket-Protocol":"tempdrop.v1"}});
+    }
     if(action==="room" && parts.length===1 && method==="GET") {
       const me=user();
       if(!me) return json({password:!!s.p,expiresAt:s.expiresAt,authenticated:false});
       return json({password:!!s.p,expiresAt:s.expiresAt,authenticated:true,username:me.username,
-        locked:!!s.locked,pinned:s.pinned||null,users:s.users.map(({username,avatar})=>({username,avatar})),messages:s.messages,files:s.files,usage:{attachments:s.attachments.length,bytes:s.attachments.reduce((n,f)=>n+f.size,0)},
+        locked:!!s.locked,pinned:s.pinned||null,users:s.users.map(({username,avatar,token})=>({username,avatar,online:this.ctx.getWebSockets(token).some(ws=>ws.readyState===1)})),messages:s.messages,files:s.files,usage:{attachments:s.attachments.length,bytes:s.attachments.reduce((n,f)=>n+f.size,0)},
         typingUsers:Object.fromEntries(Object.entries(s.typingUsers).filter(([,t])=>Date.now()-t<5000))});
     }
     if(action==="room" && parts[1]==="join" && method==="POST") {

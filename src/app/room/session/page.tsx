@@ -49,12 +49,13 @@ export default function RoomWorkspace() {
 
   const isAdmin = !!adminTokens[code];
   const userToken = roomTokens[code];
+  const [live,setLive]=useState(false);const liveRef=useRef(false);
 
   // Fetch Room Data (Polling)
   const fetchRoom = useCallback(async (silent = false) => {
     try {
       if (!silent) { setIsLoading(true); setError(null); }
-      const res = await fetch(`${apiUrl}/api/room/${code}`, { headers: userToken ? { Authorization: `Bearer ${userToken}` } : {}, cache: "no-store" });
+      const res = await fetch(`${apiUrl}/api/room/${code}`, { headers: userToken ? { Authorization: `Bearer ${userToken}` } : {}, cache: "no-store",signal:AbortSignal.timeout(15000) });
       if (!res.ok) {
         if (res.status === 404 || res.status === 400) {
           setRoom(null); setError("Room has been destroyed or expired");
@@ -87,12 +88,18 @@ export default function RoomWorkspace() {
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
       await fetchRoom(true);
-      if (!stopped) timer = setTimeout(poll, document.hidden ? 30000 : 8000);
+      if (!stopped) timer = setTimeout(poll, liveRef.current?60000:document.hidden?30000:8000);
     };
     fetchRoom().then(() => { if (!stopped) timer = setTimeout(poll, 8000); });
     return () => { stopped = true; clearTimeout(timer); };
   }, [fetchRoom, userToken]);
 
+  useEffect(()=>{
+    if(!userToken||!/^[A-F0-9]{16}$/.test(code))return;let disposed=false,ws:WebSocket|null=null,retry:ReturnType<typeof setTimeout>,refresh:ReturnType<typeof setTimeout>;let attempts=0;
+    const connected=(value:boolean)=>{liveRef.current=value;if(!disposed)setLive(value);};
+    function open(){if(disposed)return;const address=new URL("/api/room/"+code+"/live",location.href);address.protocol=location.protocol==="https:"?"wss:":"ws:";try{ws=new WebSocket(address,["tempdrop.v1",userToken]);ws.onopen=()=>{attempts=0;connected(true);void fetchRoom(true);};ws.onmessage=e=>{if(e.data==="pong")return;clearTimeout(refresh);refresh=setTimeout(()=>void fetchRoom(true),120);};ws.onclose=e=>{connected(false);if(!disposed&&e.code!==1008){retry=setTimeout(open,Math.min(30000,1000*2**Math.min(attempts++,5)));}else if(!disposed)void fetchRoom(true);};ws.onerror=()=>ws?.close();}catch{connected(false);if(!disposed)retry=setTimeout(open,10000);}}
+    open();return()=>{disposed=true;clearTimeout(retry);clearTimeout(refresh);connected(false);ws?.close();};
+  },[code,userToken,fetchRoom]);
   useEffect(() => () => {
     if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
     if (recordingLimit.current) clearTimeout(recordingLimit.current);
@@ -111,7 +118,7 @@ export default function RoomWorkspace() {
           fetch(`${apiUrl}/api/room/${code}/read`, {
             method: "POST",
             headers: { "Authorization": `Bearer ${userToken}` }
-          }).then(() => fetchRoom(true));
+          }).then(() => fetchRoom(true)).catch(()=>{});
         }, 1000); // Wait 1s before marking read to avoid spamming
       }
     }
@@ -151,7 +158,7 @@ export default function RoomWorkspace() {
         method: "POST",
         headers: { "Authorization": `Bearer ${userToken}`, "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({ isTyping: 'true' })
-      });
+      }).catch(()=>{});
     }
     
     if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
@@ -161,7 +168,7 @@ export default function RoomWorkspace() {
         method: "POST",
         headers: { "Authorization": `Bearer ${userToken}`, "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({ isTyping: 'false' })
-      });
+      }).catch(()=>{});
     }, 2000);
   };
 
@@ -377,7 +384,7 @@ export default function RoomWorkspace() {
       </header>
 
       {showInvite&&<div className="flex items-center gap-4 p-3 border-b border-border"><QRCodeSVG value={typeof window!=="undefined"?window.location.origin+"/room/session?code="+code:""} size={104} title="Room invitation QR code" style={{background:"white",padding:5}}/><p className="text-sm">Scan this QR to join.</p></div>}
-      {showMembers&&<div className="p-3 border-b border-border space-y-2 max-h-48 overflow-y-auto"><h2 className="font-bold">Room members</h2>{room.users.map((u:any)=><div key={u.username} className="flex items-center justify-between gap-2"><span>{u.avatar} {u.username}</span>{isAdmin&&u.username!==username&&<button className="td-secondary" onClick={()=>{if(confirm("Remove "+u.username+" from the room?"))void roomAction("admin",{operation:"kick",value:u.username},true);}}>Remove member</button>}</div>)}{isAdmin&&<button className="td-secondary" onClick={()=>roomAction("admin",{operation:"lock",value:String(!room.locked)},true)}>{room.locked?"Unlock room":"Lock room"}</button>}</div>}
+      {showMembers&&<div className="p-3 border-b border-border space-y-2 max-h-48 overflow-y-auto"><h2 className="font-bold">Room members</h2><p className="text-xs">{live?"Live updates connected":"Polling fallback"}</p>{room.users.map((u:any)=><div key={u.username} className="flex items-center justify-between gap-2"><span>{u.avatar} {u.username} <small className="text-foreground/70">{u.online?"Online":"Offline"}</small></span>{isAdmin&&u.username!==username&&<button className="td-secondary" onClick={()=>{if(confirm("Remove "+u.username+" from the room?"))void roomAction("admin",{operation:"kick",value:u.username},true);}}>Remove member</button>}</div>)}{isAdmin&&<button className="td-secondary" onClick={()=>roomAction("admin",{operation:"lock",value:String(!room.locked)},true)}>{room.locked?"Unlock room":"Lock room"}</button>}</div>}
       {info&&<p role="status" className="px-4 py-2 text-brand">{info}</p>}
       {error && <p role="alert" className="text-red-400 px-4 py-2">{error}</p>}
       <div className="flex-1 flex overflow-hidden">

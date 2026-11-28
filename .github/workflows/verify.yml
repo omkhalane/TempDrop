@@ -45,6 +45,8 @@ jobs:
             sleep 2
           done
           TEST_URL=http://127.0.0.1:8789 node --test tests/advanced.test.mjs
+          TEST_URL=http://127.0.0.1:8789 node --test tests/workspace.test.mjs
+          TEMPDROP_URL=http://127.0.0.1:8789 node cli/tempdrop.mjs status
   browser:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -81,7 +83,7 @@ jobs:
     steps:
       - name: Report production responses without writing user data
         run: |
-          for route in / /direct /secret /transfers /about /contact /donate /room /api/health /status /api/status; do
+          for route in / /direct /secret /transfers /requests /snippets /manifest.webmanifest /sw.js /about /contact /donate /room /api/health /status /api/status; do
             echo "=== $route ==="
             curl --max-time 15 --silent --show-error --location --output /tmp/response --write-out '%{http_code}\n' "https://tempdrop.om-khalane-dev.workers.dev$route" || true
             if [[ "$route" == /api/* && -f /tmp/response ]]; then head -c 2000 /tmp/response; echo; fi
