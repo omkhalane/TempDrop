@@ -57,12 +57,12 @@ export default function RoomPage() {
       <div className="flex-1 flex flex-col items-center justify-center px-4 py-12 z-10 relative">
         <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="w-full max-w-md mx-auto">
           <div className="bg-card border border-border p-5 sm:p-8 rounded-[2rem] shadow-2xl relative overflow-hidden text-center">
-            <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-brand to-cyan-400" />
+            <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-brand to-blue-400" />
             <div className="w-20 h-20 rounded-2xl bg-brand/10 text-brand flex items-center justify-center mx-auto mb-6">
               <Users className="w-10 h-10" />
             </div>
             
-            <h1 className="text-3xl font-bold mb-2">TempDrop Rooms</h1>
+            <h1 className="text-3xl font-bold mb-2">ZeroDrop Rooms</h1>
             <p className="text-foreground/60 mb-8 text-sm">Temporary rooms with chat, voice and files. Up to 12 members and 16 MiB of attachments.</p>
 
             <div className="space-y-4 mb-6 bg-foreground/5 p-5 rounded-2xl text-left">

@@ -318,7 +318,7 @@ export default function RoomWorkspace() {
 
   if (error && !room) return (
     <div className="min-h-screen flex flex-col items-center justify-center text-center p-4">
-      <div className="w-20 h-20 rounded-2xl bg-brand/10 text-brand flex items-center justify-center mb-6 shadow-[0_0_15px_rgba(0,255,65,0.4)]">
+      <div className="w-20 h-20 rounded-2xl bg-brand/10 text-brand flex items-center justify-center mb-6 shadow-[0_0_15px_rgba(91,140,255,0.25)]">
         <X className="w-10 h-10" />
       </div>
       <h1 className="text-3xl font-black uppercase mb-4 text-brand">{error}</h1>
@@ -328,7 +328,7 @@ export default function RoomWorkspace() {
 
   if (needsJoin) return (
     <div className="min-h-screen flex items-center justify-center p-4 relative">
-       <div className="absolute inset-0 bg-[url('/bg-modern.png')] bg-cover bg-center opacity-10 pointer-events-none mix-blend-screen" />
+       <div className="absolute inset-0 zd-room-texture opacity-10 pointer-events-none mix-blend-screen" />
        <div className="glass p-4 sm:p-10 rounded-[2rem] shadow-2xl relative w-full max-w-md text-center">
           <div className="absolute top-0 left-1/2 -translate-x-1/2 w-1/2 h-[1px] bg-gradient-to-r from-transparent via-brand to-transparent opacity-50" />
           <h2 className="text-4xl font-bold tracking-tight mb-2">Join room <span className="break-all text-brand text-xl">{code}</span></h2>
@@ -391,9 +391,9 @@ export default function RoomWorkspace() {
       <div className="flex-1 flex overflow-hidden">
         
         {/* Chat Section */}
-        <section className={(mobileFiles?"hidden lg:flex ":"flex ")+"flex-1 min-w-0 flex-col border-r border-border bg-[url('/bg-modern.png')] bg-cover bg-center relative"}>
+        <section className={(mobileFiles?"hidden lg:flex ":"flex ")+"flex-1 min-w-0 flex-col border-r border-border zd-room-texture relative"}>
           <div className="absolute inset-0 bg-background/95 backdrop-blur-sm -z-10" />
-          <div className="p-2 border-b border-border flex items-center gap-2"><label htmlFor="room-search" className="text-xs">Search</label><input id="room-search" className="min-w-0 flex-1 p-2 border border-border rounded" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Find message"/><button className="text-xs min-h-11 px-2" onClick={()=>{const data=new Blob([JSON.stringify(room.messages,null,2)],{type:"application/json"});const url=URL.createObjectURL(data);const a=document.createElement("a");a.href=url;a.download="tempdrop-room-"+code+".json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}}>Export chat</button></div>{room.pinned&&<div className="p-2 border-b border-border text-sm break-all"><strong>Pinned: </strong>{room.messages.find((m:any)=>m.id===room.pinned)?.content}{isAdmin&&<button className="ml-2 underline" onClick={()=>roomAction("admin",{operation:"pin",value:""},true)}>Unpin</button>}</div>}
+          <div className="p-2 border-b border-border flex items-center gap-2"><label htmlFor="room-search" className="text-xs">Search</label><input id="room-search" className="min-w-0 flex-1 p-2 border border-border rounded" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Find message"/><button className="text-xs min-h-11 px-2" onClick={()=>{const data=new Blob([JSON.stringify(room.messages,null,2)],{type:"application/json"});const url=URL.createObjectURL(data);const a=document.createElement("a");a.href=url;a.download="zerodrop-room-"+code+".json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}}>Export chat</button></div>{room.pinned&&<div className="p-2 border-b border-border text-sm break-all"><strong>Pinned: </strong>{room.messages.find((m:any)=>m.id===room.pinned)?.content}{isAdmin&&<button className="ml-2 underline" onClick={()=>roomAction("admin",{operation:"pin",value:""},true)}>Unpin</button>}</div>}
           <div role="log" aria-label="Room messages" aria-live="polite" className="flex-1 min-w-0 overflow-y-auto p-3 sm:p-6 space-y-6">
             {room?.messages?.filter((m:any)=>!search||m.sender.toLowerCase().includes(search.toLowerCase())||m.content.toLowerCase().includes(search.toLowerCase())).map((msg: any) => {
               const isMe = msg.sender === username;
@@ -500,7 +500,7 @@ export default function RoomWorkspace() {
 
             <form onSubmit={handleSendMessage} className="flex gap-2">
               <label title="Attach file" className="relative cursor-pointer p-3 bg-brand/10 text-brand rounded focus-within:ring-2 focus-within:ring-brand"><Upload size={20} aria-hidden/><input aria-label="Attach file" disabled={uploading} type="file" className="absolute inset-0 w-full opacity-0 cursor-pointer" onChange={handleFileUpload}/></label>
-              <textarea aria-label="Message" rows={1} onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();void handleSendMessage();}}} placeholder="Write a message…" maxLength={2000} value={chatMessage} onChange={handleTyping} className="flex-1 min-w-0 px-4 py-3 rounded bg-[#050505] border border-border focus:border-brand outline-none placeholder:text-foreground/60 text-sm" />
+              <textarea aria-label="Message" rows={1} onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();void handleSendMessage();}}} placeholder="Write a message…" maxLength={2000} value={chatMessage} onChange={handleTyping} className="flex-1 min-w-0 px-4 py-3 rounded bg-background border border-border focus:border-brand outline-none placeholder:text-foreground/60 text-sm" />
               {isRecording ? (
                 <button type="button" aria-label="Stop voice recording" onClick={stopRecording} className="p-3 bg-red-500/20 text-red-500 border border-red-500 rounded animate-pulse"><Square size={20}/></button>
               ) : (
@@ -524,7 +524,7 @@ export default function RoomWorkspace() {
           <div className="flex-1 overflow-y-auto p-4 space-y-2">
              {room?.files?.length === 0 && <p className="text-xs text-foreground/70 text-center mt-10 uppercase">No shared files yet</p>}
              {room?.files?.map((f: any, i: number) => (
-               <div key={i} className="flex flex-col p-3 bg-[#050505] border border-border rounded-lg gap-2 group hover:border-brand/50 transition-colors">
+               <div key={i} className="flex flex-col p-3 bg-background border border-border rounded-lg gap-2 group hover:border-brand/50 transition-colors">
                  <div className="truncate text-xs flex items-center gap-2">
                    <ImageIcon size={14} className="text-brand shrink-0"/> 
                    <span className="truncate">{f.name}</span>
