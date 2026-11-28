@@ -22,3 +22,15 @@ If a post-deployment check fails, inspect workflow logs and Cloudflare deploymen
 
 ## Branding compatibility
 The public product is ZeroDrop. Keep the `tempdrop` Worker name, Durable Object identifiers and existing hostname until a deliberate migration is approved. The GitHub repository URL and credentials remain unchanged.
+
+## Optional runtime credentials (web only)
+Add these directly as encrypted Worker secrets on the existing `tempdrop` Worker, not in the repository, client bundle, or chat. Existing GitHub deployment credentials stay unchanged.
+
+| Binding | Purpose |
+|---|---|
+| CLOUDFLARE_ANALYTICS_TOKEN | Read-only Account Analytics API token |
+| CLOUDFLARE_ACCOUNT_ID | Existing 32-character account identifier |
+| TURNSTILE_SITE_KEY | Public managed widget key, hostname tempdrop.om-khalane-dev.workers.dev |
+| TURNSTILE_SECRET_KEY | Private Siteverify key |
+
+No optional binding is required for deployment. Both keys in each pair activate their integration. Partial configuration is shown as incomplete; it does not lock out existing users. Turnstile is validated server-side with hostname/action verification and issues a 10-minute HttpOnly signed grant bound to the connection network. Existing admission quotas still apply. Never put master keys into `wrangler.jsonc`. `keep_vars` retains operator dashboard variables. Provider metrics are advisory, not billing-grade or used to permit requests. Live credential validation and real challenge completion must be tested after setup. No R2 or TURN activation is authorized. Remove the pair of optional keys to disable that integration.
