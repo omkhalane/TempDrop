@@ -37,6 +37,14 @@ jobs:
           done
           curl --fail http://127.0.0.1:8787/api/health
           node --test tests/api.test.mjs
+          kill "$pid" 2>/dev/null || true
+          npx --yes wrangler@4 dev --port 8789 --persist-to /tmp/tempdrop-advanced-state > /tmp/tempdrop-advanced.log 2>&1 &
+          pid=$!
+          for i in {1..90}; do
+            if curl --fail --silent http://127.0.0.1:8789/api/health; then break; fi
+            sleep 2
+          done
+          TEST_URL=http://127.0.0.1:8789 node --test tests/advanced.test.mjs
   browser:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -73,7 +81,7 @@ jobs:
     steps:
       - name: Report production responses without writing user data
         run: |
-          for route in / /about /contact /donate /room /api/health /status /api/status; do
+          for route in / /direct /secret /transfers /about /contact /donate /room /api/health /status /api/status; do
             echo "=== $route ==="
             curl --max-time 15 --silent --show-error --location --output /tmp/response --write-out '%{http_code}\n' "https://tempdrop.om-khalane-dev.workers.dev$route" || true
             if [[ "$route" == /api/* && -f /tmp/response ]]; then head -c 2000 /tmp/response; echo; fi

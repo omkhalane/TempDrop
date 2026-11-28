@@ -8,9 +8,9 @@ const body=async(res,status)=>{assert.equal(res.status,status,await res.clone().
 test("health, password protected multi-file transfer, download and invalid code",async()=>{
   await body(await request("/api/health"),200);
   const status=await body(await request("/api/status"),200);assert.equal(status.ok,true);assert.equal(status.checks.storageWrite,true);for(const key of ["upload","download","expiry","room","chat","attachment","alarm"])assert.equal(status.checks[key],true,key);assert.equal(status.limits.transferBytes,8388608);
-  const upload=form({password:"example secret",expiration:"300"});
+  const upload=form({password:"example secret",expiration:"300",maxDownloads:"1",title:"Project test"});
   upload.append("file",new Blob(["hello"]), "a.txt");upload.append("file",new Blob(["world"]), "b.txt");
-  const {code}=await body(await request("/api/upload",{method:"POST",body:upload}),201);
+  const {code,adminToken}=await body(await request("/api/upload",{method:"POST",body:upload}),201);
   assert.match(code,/^[A-F0-9]{16}$/);
   await body(await request("/api/metadata/"+code),401);
   const unlock=(password)=>({method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({password})});
@@ -18,7 +18,7 @@ test("health, password protected multi-file transfer, download and invalid code"
   const meta=await body(await request("/api/metadata/"+code,unlock("example secret")),200);
   assert.deepEqual(meta.files.map(f=>f.filename),["a.txt","b.txt"]);
   const download=await request("/api/download/"+code+"?index=1",unlock("example secret"));
-  assert.equal(download.status,200);assert.equal(await download.text(),"world");
+  assert.equal(download.status,200);assert.equal(await download.text(),"world");await body(await request("/api/download/"+code+"?index=1",unlock("example secret")),410);await body(await request("/api/transfer/"+code),403);const usage=await body(await request("/api/transfer/"+code,{headers:auth(adminToken)}),200);assert.equal(usage.files[1].downloads,1);assert.equal(usage.title,"Project test");
   await body(await request("/api/download/"+code+"?index=2",unlock("example secret")),404);
   await body(await request("/api/metadata/invalid"),400);
 });
@@ -49,6 +49,7 @@ test("room access, two users, replies, read receipts, files and destruction",asy
   const audio=await body(await request("/api/upload",{method:"POST",headers:{...auth(a),"X-Room-Code":code},body:voice}),201);
   await body(await post("/message",a,{type:"voice",content:audio.code}),201);
   const audioResponse=await request("/api/download/"+audio.code+"?inline=1",{headers:auth(b)});assert.equal(audioResponse.headers.get("content-type"),"audio/webm");
+  await body(await post("/reaction/"+snap.messages[0].id,b,{emoji:"👍"}),200);await body(await post("/admin",b,{operation:"lock",value:"true"}),403);await body(await post("/admin",adminToken,{operation:"pin",value:snap.messages[0].id}),200);await body(await post("/admin",adminToken,{operation:"lock",value:"true"}),200);const modified=await body(await request(path,{headers:auth(b)}),200);assert.equal(modified.locked,true);assert.equal(modified.pinned,snap.messages[0].id);assert.deepEqual(modified.messages[0].reactions["👍"],["Bob"]);
   await body(await request(path+"/leave",{method:"POST",headers:auth(b)}),200);await body(await request("/api/download/"+file.code,{headers:auth(b)}),401);
   await body(await request(path,{method:"DELETE",headers:auth(a)}),403);
   await body(await request(path,{method:"DELETE",headers:auth(adminToken)}),200);
