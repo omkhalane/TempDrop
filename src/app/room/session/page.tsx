@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useRef, useCallback } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { useStore } from "@/store/useStore";
 import { 
   Send, Upload, X, Clock, Users, Mic, Square, Trash2, 
@@ -9,9 +9,9 @@ import {
 } from "lucide-react";
 
 export default function RoomWorkspace() {
-  const params = useParams();
   const router = useRouter();
-  const code = (params.code as string)?.toUpperCase();
+  const [code, setCode] = useState("");
+  useEffect(() => { setCode((new URLSearchParams(window.location.search).get("code") || "INVALID").toUpperCase()); }, []);
   const { apiUrl, roomTokens, adminTokens, addRoomToken } = useStore();
 
   const [room, setRoom] = useState<any>(null);
@@ -44,17 +44,18 @@ export default function RoomWorkspace() {
   // Fetch Room Data (Polling)
   const fetchRoom = useCallback(async (silent = false) => {
     try {
-      if (!silent) setIsLoading(true);
-      const res = await fetch(`${apiUrl}/api/room/${code}`);
+      if (!silent) { setIsLoading(true); setError(null); }
+      const res = await fetch(`${apiUrl}/api/room/${code}`, { headers: userToken ? { Authorization: `Bearer ${userToken}` } : {}, cache: "no-store" });
       if (!res.ok) {
         if (res.status === 404) {
-          setError("Room has been destroyed or expired");
+          setRoom(null); setError("Room has been destroyed or expired");
           return false;
         }
         throw new Error("Failed to fetch room");
       }
       const data = await res.json();
-      setRoom(data);
+      if (silent) setError(previous => previous?.startsWith("Connection unavailable") ? null : previous);
+      setRoom(data); setNeedsJoin(!data.authenticated); if (data.username) setUsername(data.username);
       
       // Auto-scroll logic if new message arrived
       if (messagesEndRef.current && !silent) {
@@ -63,27 +64,31 @@ export default function RoomWorkspace() {
       
       return true;
     } catch (err) {
-      if (!silent) setError("Failed to connect to room");
+      setError("Connection unavailable. Retrying automatically.");
       return false;
     } finally {
       setIsLoading(false);
     }
-  }, [apiUrl, code]);
+  }, [apiUrl, code, userToken]);
 
   useEffect(() => {
-    let interval: any;
-    const init = async () => {
-      const exists = await fetchRoom();
-      if (exists) {
-        if (userToken) setNeedsJoin(false);
-        interval = setInterval(() => {
-          fetchRoom(true);
-        }, 2000);
-      }
+    if (!code) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      await fetchRoom(true);
+      if (!stopped) timer = setTimeout(poll, document.hidden ? 30000 : 8000);
     };
-    init();
-    return () => clearInterval(interval);
+    fetchRoom().then(() => { if (!stopped) timer = setTimeout(poll, 8000); });
+    return () => { stopped = true; clearTimeout(timer); };
   }, [fetchRoom, userToken]);
+
+  useEffect(() => () => {
+    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+    if (markReadTimeoutRef.current) clearTimeout(markReadTimeoutRef.current);
+    const recorder = mediaRecorderRef.current;
+    if (recorder) { recorder.onstop = null; if (recorder.state !== "inactive") recorder.stop(); recorder.stream.getTracks().forEach(t => t.stop()); }
+  }, []);
 
   // Mark as read when new messages appear
   useEffect(() => {
@@ -119,8 +124,9 @@ export default function RoomWorkspace() {
       if (!res.ok) throw new Error(data.error || "Failed to join");
       
       addRoomToken(code, data.token);
-      setNeedsJoin(false);
-      fetchRoom(true);
+      setUsername(data.username);
+      setPassword("");
+      setError(null);
     } catch (err: any) {
       setError(err.message);
     }
@@ -158,27 +164,29 @@ export default function RoomWorkspace() {
       formData.append("content", chatMessage);
       if (replyTo) formData.append("replyTo", replyTo.id);
       
-      await fetch(`${apiUrl}/api/room/${code}/message`, {
+      const response = await fetch(`${apiUrl}/api/room/${code}/message`, {
         method: "POST",
         headers: { "Authorization": `Bearer ${userToken}` },
         body: formData
       });
+      if (!response.ok) throw new Error((await response.json()).error || "Message failed");
       setChatMessage("");
       setReplyTo(null);
       if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
       fetchRoom(true);
       setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 100);
     } catch (err) {
-      console.error("Failed to send message", err);
+      alert(err instanceof Error ? err.message : "Failed to send message");
     }
   };
 
   const deleteMessage = async (id: string) => {
     try {
-      await fetch(`${apiUrl}/api/room/${code}/message/${id}`, {
+      const response = await fetch(`${apiUrl}/api/room/${code}/message/${id}`, {
         method: "DELETE",
         headers: { "Authorization": `Bearer ${userToken}` }
       });
+      if (!response.ok) throw new Error("Delete failed");
       fetchRoom(true);
     } catch (err) {
       alert("Failed to delete message");
@@ -197,25 +205,29 @@ export default function RoomWorkspace() {
       };
 
       mediaRecorder.onstop = async () => {
-        const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
+        try {
+        const audioBlob = new Blob(audioChunksRef.current, { type: mediaRecorder.mimeType || 'audio/webm' });
         const uploadData = new FormData();
-        uploadData.append("file", audioBlob, "voice_message.webm");
+        uploadData.append("file", audioBlob, "voice_message." + (audioBlob.type.includes("mp4") ? "m4a" : audioBlob.type.includes("ogg") ? "ogg" : "webm"));
         
-        const upRes = await fetch(`${apiUrl}/api/upload`, { method: "POST", body: uploadData });
+        const upRes = await fetch(`${apiUrl}/api/upload`, { method: "POST", headers: { Authorization: `Bearer ${userToken}`, "X-Room-Code": code }, body: uploadData });
+        if (!upRes.ok) throw new Error((await upRes.json()).error || "Voice upload failed");
         if (upRes.ok) {
            const { code: audioCode } = await upRes.json();
            const msgData = new FormData();
            msgData.append("type", "voice");
            msgData.append("content", audioCode);
            if (replyTo) msgData.append("replyTo", replyTo.id);
-           await fetch(`${apiUrl}/api/room/${code}/message`, {
+           const sent = await fetch(`${apiUrl}/api/room/${code}/message`, {
               method: "POST",
               headers: { "Authorization": `Bearer ${userToken}` },
               body: msgData
            });
+           if (!sent.ok) throw new Error((await sent.json()).error || "Voice message failed");
            setReplyTo(null);
            fetchRoom(true);
         }
+        } catch (err) { alert(err instanceof Error ? err.message : "Voice upload failed"); }
       };
 
       mediaRecorder.start();
@@ -236,10 +248,11 @@ export default function RoomWorkspace() {
   const destroyRoom = async () => {
     if (!confirm("Are you sure you want to destroy this room? This cannot be undone.")) return;
     try {
-      await fetch(`${apiUrl}/api/room/${code}`, {
+      const response = await fetch(`${apiUrl}/api/room/${code}`, {
         method: "DELETE",
         headers: { "Authorization": `Bearer ${adminTokens[code]}` }
       });
+      if (!response.ok) throw new Error('Destruction failed');
       router.push('/room');
     } catch (err) {
       alert("Failed to destroy room");
@@ -249,25 +262,29 @@ export default function RoomWorkspace() {
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!e.target.files?.length) return;
     const file = e.target.files[0];
+    e.target.value = "";
+    if (file.size > 8 * 1024 * 1024) { alert("Maximum attachment size is 8 MiB"); return; }
     try {
       const formData = new FormData();
       formData.append("file", file);
       formData.append("roomId", code);
-      const res = await fetch(`${apiUrl}/api/upload`, { method: "POST", body: formData });
+      const res = await fetch(`${apiUrl}/api/upload`, { method: "POST", headers: { Authorization: `Bearer ${userToken}`, "X-Room-Code": code }, body: formData });
+      if (!res.ok) throw new Error((await res.json()).error || "Upload failed");
       if (res.ok) {
         const { code: fCode } = await res.json();
         const msgData = new FormData();
         msgData.append("type", "file");
         msgData.append("content", JSON.stringify({ code: fCode, name: file.name, type: file.type }));
-        await fetch(`${apiUrl}/api/room/${code}/message`, {
+        const sent = await fetch(`${apiUrl}/api/room/${code}/message`, {
            method: "POST",
            headers: { "Authorization": `Bearer ${userToken}` },
            body: msgData
         });
+        if (!sent.ok) throw new Error((await sent.json()).error || "File message failed");
         fetchRoom(true);
       }
     } catch (err) {
-      alert("Failed to upload file");
+      alert(err instanceof Error ? err.message : "Failed to upload file");
     }
   };
 
@@ -294,14 +311,14 @@ export default function RoomWorkspace() {
           <form onSubmit={handleJoin} className="space-y-4">
              <div className="flex justify-center gap-2 mb-4">
                {['😎','🤖','👻','👽','🦊'].map(a => (
-               <button type="button" onClick={() => setAvatar(a)} className={`w-14 h-14 text-2xl flex items-center justify-center rounded-2xl border transition-all duration-300 ${avatar === a ? 'border-brand bg-brand/10 shadow-lg' : 'border-border opacity-50 hover:opacity-100 hover:border-border/80'}`}>
+               <button key={a} type="button" onClick={() => setAvatar(a)} className={`w-14 h-14 text-2xl flex items-center justify-center rounded-2xl border transition-all duration-300 ${avatar === a ? 'border-brand bg-brand/10 shadow-lg' : 'border-border opacity-50 hover:opacity-100 hover:border-border/80'}`}>
                    {a}
                  </button>
                ))}
              </div>
-             <input type="text" placeholder="CODENAME" value={username} onChange={e => setUsername(e.target.value)} required className="w-full p-4 rounded-xl bg-black/50 border border-border focus:border-brand outline-none text-center font-mono tracking-widest transition-all" />
+             <input type="text" placeholder="CODENAME" maxLength={24} value={username} onChange={e => setUsername(e.target.value)} required className="w-full p-4 rounded-xl bg-black/50 border border-border focus:border-brand outline-none text-center font-mono tracking-widest transition-all" />
              {room?.password && (
-               <input type="password" placeholder="DECRYPTION KEY" value={password} onChange={e => setPassword(e.target.value)} required className="w-full p-4 rounded-xl bg-black/50 border border-border focus:border-brand outline-none text-center font-mono tracking-widest transition-all" />
+               <input type="password" placeholder="ROOM PASSWORD" value={password} onChange={e => setPassword(e.target.value)} required className="w-full p-4 rounded-xl bg-black/50 border border-border focus:border-brand outline-none text-center font-mono tracking-widest transition-all" />
              )}
              {error && <p className="text-red-400 text-sm font-semibold">{error}</p>}
              <button type="submit" className="w-full py-4 mt-4 rounded-xl bg-foreground text-background font-bold tracking-widest hover:bg-white hover:scale-[1.02] active:scale-95 transition-all shadow-lg">Authenticate</button>
@@ -319,16 +336,17 @@ export default function RoomWorkspace() {
 
   return (
     <div className="h-[calc(100vh-73px)] flex flex-col bg-background font-mono">
-      <header className="px-8 py-4 flex items-center justify-between border-b border-border bg-background/80 backdrop-blur-md">
+      <header className="px-3 md:px-8 py-4 flex flex-wrap gap-2 items-center justify-between border-b border-border bg-background/80 backdrop-blur-md">
         <div className="flex items-center gap-6">
-          <div className="font-bold tracking-widest text-lg text-foreground/80">NODE: <span className="text-gradient">{code}</span></div>
+          <div className="font-bold tracking-widest text-lg text-foreground/80">NODE: <span className="text-gradient break-all text-xs">{code}</span></div>
           <div className="flex items-center gap-2 text-xs font-semibold px-4 py-1.5 border border-brand/30 bg-brand/5 text-brand rounded-full">
             <Clock size={14} /> T-MINUS {hours}H {mins}M
           </div>
         </div>
         <div className="flex items-center gap-4">
+          <button className="text-xs text-brand" onClick={() => navigator.clipboard.writeText(window.location.href)}>Copy invite</button>
           <div className="flex items-center gap-2 text-xs font-bold text-foreground/70">
-            <Users size={16} /> {room?.users?.length} CONNECTED
+            <Users size={16} /> {room?.users?.length} MEMBERS
           </div>
           {isAdmin && (
             <button onClick={destroyRoom} className="px-5 py-2 bg-red-500/10 border border-red-500/50 hover:bg-red-500 hover:text-white text-red-500 transition-all text-xs font-bold tracking-wider rounded-lg flex items-center gap-2 uppercase">
@@ -338,6 +356,7 @@ export default function RoomWorkspace() {
         </div>
       </header>
 
+      {error && <p role="alert" className="text-red-400 px-4 py-2">{error}</p>}
       <main className="flex-1 flex overflow-hidden">
         
         {/* Chat Section */}
@@ -388,7 +407,7 @@ export default function RoomWorkspace() {
                           {msg.type === 'voice' && !isDeleted && (
                             <div className="flex items-center gap-2">
                               <Mic size={16} />
-                              <audio controls src={`${apiUrl}/api/download/${msg.content}`} className="h-8 max-w-[200px]" />
+                              <audio controls src={`${apiUrl}/api/download/${msg.content}?inline=1`} className="h-8 max-w-[200px]" />
                             </div>
                           )}
                           {msg.type === 'file' && !isDeleted && (
@@ -444,7 +463,8 @@ export default function RoomWorkspace() {
             )}
 
             <form onSubmit={handleSendMessage} className="flex gap-2">
-              <input type="text" placeholder="TERMINAL INPUT..." value={chatMessage} onChange={handleTyping} className="flex-1 px-4 py-3 rounded bg-[#050505] border border-border focus:border-brand outline-none placeholder:text-foreground/20 text-sm" />
+              <label title="Attach file" className="cursor-pointer p-3 bg-brand/10 text-brand rounded"><Upload size={20}/><input type="file" className="hidden" onChange={handleFileUpload}/></label>
+              <input type="text" placeholder="TERMINAL INPUT..." maxLength={2000} value={chatMessage} onChange={handleTyping} className="flex-1 min-w-0 px-4 py-3 rounded bg-[#050505] border border-border focus:border-brand outline-none placeholder:text-foreground/20 text-sm" />
               {isRecording ? (
                 <button type="button" onClick={stopRecording} className="p-3 bg-red-500/20 text-red-500 border border-red-500 rounded animate-pulse"><Square size={20}/></button>
               ) : (

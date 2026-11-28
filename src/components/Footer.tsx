@@ -22,7 +22,7 @@ export default function Footer() {
               <span className="font-bold text-xl tracking-wide text-foreground">TempDrop</span>
             </Link>
             <p className="text-foreground/50 text-sm max-w-sm leading-relaxed">
-              Industry-grade ephemeral file sharing. Zero logs. Zero traces. End-to-end encrypted architecture designed for maximum security collaboration.
+              Temporary file and text sharing, with optional browser-side encryption and expiring collaborative rooms.
             </p>
             <div className="flex items-center gap-4 text-brand/70 text-xs font-mono uppercase tracking-widest pt-4">
               <span className="flex items-center gap-1"><Shield size={14} /> Audited</span>

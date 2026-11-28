@@ -29,7 +29,7 @@ export async function deriveKey(password: string, salt: Uint8Array): Promise<Cry
   return crypto.subtle.deriveKey(
     {
       name: "PBKDF2",
-      salt: salt as any,
+      salt: new Uint8Array(salt),
       iterations: 100000,
       hash: "SHA-256"
     },
@@ -54,7 +54,7 @@ export async function encryptFile(file: File, password?: string): Promise<{ encr
   const encryptedBuffer = await crypto.subtle.encrypt(
     {
       name: "AES-GCM",
-      iv: iv as any
+      iv: new Uint8Array(iv)
     },
     key,
     arrayBuffer

@@ -1,0 +1,248 @@
+const MAX_BYTES = 8 * 1024 * 1024;
+const MAX_ROOM_BYTES = 16 * 1024 * 1024;
+const CODE = /^[A-F0-9]{16}$/;
+const random = (n = 8) => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => b.toString(16).padStart(2, "0")).join("").toUpperCase();
+const json = (data, status = 200) => Response.json(data, {status, headers: {"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
+const fail = (error, status = 400, extra = {}) => json({error, ...extra}, status);
+const token = req => req.headers.get("Authorization")?.match(/^Bearer ([A-F0-9]{48})$/)?.[1];
+const str = (form, key) => typeof form.get(key) === "string" ? form.get(key) : "";
+const digest = async (password, salt) => {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({name:"PBKDF2",salt:new TextEncoder().encode(salt),iterations:100000,hash:"SHA-256"},key,256);
+  return Array.from(new Uint8Array(bits), b=>b.toString(16).padStart(2,"0")).join("");
+};
+async function protection(password) {
+  if (!password) return null;
+  const salt = random(16);
+  return {salt, hash:await digest(password,salt)};
+}
+async function matches(password, p) {
+  if (!p) return true;
+  if (typeof password !== "string" || !password || password.length > 128) return false;
+  const hash = await digest(password,p.salt);
+  let diff = 0;
+  for (let i=0;i<hash.length;i++) diff |= hash.charCodeAt(i)^p.hash.charCodeAt(i);
+  return diff===0;
+}
+async function boundedForm(req) {
+  const max = MAX_BYTES + 128 * 1024;
+  if (Number(req.headers.get("content-length")) > max) throw new Error("Upload exceeds 8 MiB limit");
+  const reader = req.body?.getReader();
+  if (!reader) throw new Error("Missing form body");
+  const chunks = [];
+  let size = 0;
+  try {
+    while (true) {
+      const {done,value} = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > max) { await reader.cancel(); throw new Error("Upload exceeds 8 MiB limit"); }
+      chunks.push(value);
+    }
+    return await new Response(new Blob(chunks), {headers:{"content-type":req.headers.get("content-type") || ""}}).formData();
+  } finally { reader.releaseLock(); }
+}
+const asFiles = form => form.getAll("file").filter(f=>f instanceof File);
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url), path = url.pathname.split("/").filter(Boolean);
+    if (url.pathname === "/receive") return Response.redirect(new URL("/?"+url.searchParams,url),302);
+    if (path[0] === "room" && CODE.test(path[1] || "")) return Response.redirect(new URL("/room/session?code="+path[1],url),302);
+    if (path[0] !== "api") return env.ASSETS.fetch(req);
+    if (req.headers.has("origin") && req.headers.get("origin") !== url.origin) return fail("Cross-origin request blocked",403);
+    if (path[1] === "health" && req.method === "GET") return json({ok:true,storage:"durable-objects",maxBytes:MAX_BYTES});
+    try {
+      const ip = req.headers.get("CF-Connecting-IP") || "local";
+      const creating = req.method === "POST" && ((path[1] === "upload") || (path[1] === "room" && path.length === 2));
+      if (!(await (creating ? env.CREATE_LIMIT : env.API_LIMIT).limit({key:ip})).success) return fail("Rate limit reached; retry later",429);
+      let code, action;
+      if (path[1] === "upload" && path.length === 2 && req.method === "POST") {
+        const room = req.headers.get("X-Room-Code");
+        if (room) {code=room;action="/attachment";}
+        else {code=random();action="/create-transfer";}
+      } else if (path[1] === "room" && path.length === 2 && req.method === "POST") {
+        code=random();action="/create-room";
+      } else if (path[1] === "room" && path.length >= 3 && path.length <= 5) {
+        code=path[2];action="/room"+(path.length>3?"/"+path.slice(3).join("/"):"");
+      } else if (["metadata","download"].includes(path[1]) && path.length === 3) {
+        const parts=path[2].split(".");
+        if (parts.length>2 || !parts.every(p=>CODE.test(p))) return fail("Invalid code",400);
+        code=parts[0];action="/"+path[1]+(parts[1]?"/"+parts[1]:"");
+      } else return fail("Not found",404);
+      if (!CODE.test(code || "")) return fail("Invalid code",400);
+      const target=new URL(action,url);
+      target.search=url.search;
+      target.searchParams.set("objectCode",code);
+      return await env.DROPS.get(env.DROPS.idFromName(code)).fetch(new Request(target,req));
+    } catch { return fail("Service temporarily unavailable or free quota reached",503); }
+  }
+};
+export class Drop {
+  constructor(ctx) {
+    this.ctx=ctx;
+    this.sql=ctx.storage.sql;
+    this.sql.exec("CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY, data TEXT NOT NULL)");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS chunks (file TEXT NOT NULL, part INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(file,part))");
+  }
+  load() { const row=this.sql.exec("SELECT data FROM state WHERE id=1").toArray()[0]; return row?JSON.parse(row.data):null; }
+  save(s) { this.sql.exec("INSERT OR REPLACE INTO state VALUES(1,?)",JSON.stringify(s)); }
+  clear() { this.ctx.storage.transactionSync(()=>{this.sql.exec("DELETE FROM chunks");this.sql.exec("DELETE FROM state");}); }
+  async alarm() { const s=this.load(); if(s && s.expiresAt>Date.now()) await this.ctx.storage.setAlarm(s.expiresAt); else this.clear(); }
+  async fetch(req) {
+    try { return await this.handle(req); } catch(e) {
+      if (e instanceof Error && /Upload exceeds|Missing form body/.test(e.message)) return fail(e.message,413);
+      return fail("Request could not be completed",500);
+    }
+  }
+  async writeFiles(files, form, encrypted) {
+    if (!files.length || files.length>10 || files.reduce((n,f)=>n+f.size,0)>MAX_BYTES) throw new Error("Upload exceeds 8 MiB limit (maximum 10 files)");
+    const encryption=form.getAll("encryption");
+    if (encrypted && encryption.length!==files.length) throw new Error("Invalid encryption metadata");
+    const entries=[];
+    for (let i=0;i<files.length;i++) {
+      const f=files[i], id=random(), data=await f.arrayBuffer();
+      const meta=encrypted?JSON.parse(encryption[i]):{};
+      if(encrypted && (!/^[A-Za-z0-9+/]{22}==$/.test(meta.salt)||!/^[A-Za-z0-9+/]{16}$/.test(meta.iv))) throw new Error("Invalid encryption metadata");
+      entries.push({id,filename:f.name.slice(0,180),size:f.size,type:f.type.slice(0,100),salt:meta.salt,iv:meta.iv,data});
+    }
+    return entries;
+  }
+  storeFiles(entries) {
+    return entries.map(({data,...f})=>{
+      for(let i=0,p=0;i<data.byteLength;i+=262144,p++) this.sql.exec("INSERT INTO chunks VALUES(?,?,?)",f.id,p,data.slice(i,i+262144));
+      return f;
+    });
+  }
+  download(f, inline=false) {
+    if(!f) return fail("File not found",404);
+    const rows=this.sql.exec("SELECT data FROM chunks WHERE file=? ORDER BY part",f.id).toArray();
+    const safeAudio=inline && /^audio\/(webm|ogg|mp4|mpeg|wav|x-wav)(;.*)?$/i.test(f.type);
+    const name=encodeURIComponent(f.filename.replace(/[\r\n]/g,"")).replace(/['()*]/g,c=>"%"+c.charCodeAt(0).toString(16));
+    return new Response(new Blob(rows.map(r=>r.data)),{headers:{
+      "Content-Type":safeAudio?f.type:"application/octet-stream","Content-Disposition":(safeAudio?"inline":"attachment")+"; filename*=UTF-8''"+name,
+      "Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'","Content-Length":String(f.size)
+    }});
+  }
+  async handle(req) {
+    const url=new URL(req.url), code=url.searchParams.get("objectCode"), parts=url.pathname.split("/").filter(Boolean), action=parts[0], method=req.method;
+    let s=this.load();
+    if(s && s.expiresAt<=Date.now()){this.clear();s=null;}
+    if (action==="create-transfer" || action==="create-room") {
+      if(method!=="POST") return fail("Method not allowed",405);
+      if(s) return fail("Code collision, please retry",409);
+      const form=await boundedForm(req), password=str(form,"password");
+      if(password.length>128) return fail("Password too long");
+      const p=await protection(password);
+      const transfer=action==="create-transfer";
+      const duration=Number(str(form,transfer?"expiration":"duration") || (transfer?300:1440));
+      if(!Number.isInteger(duration)|| !(transfer?[300,600,1800,3600,43200,86400]:[60,360,1440]).includes(duration)) return fail("Invalid expiration");
+      const expiresAt=Date.now()+duration*(transfer?1000:60000);
+      const encrypted=str(form,"isEncrypted")==="true";
+      if(encrypted&&!password) return fail("Encryption requires a password");
+      const entries=transfer?await this.writeFiles(asFiles(form),form,encrypted):[];
+      if(this.load()) return fail("Code collision, please retry",409);
+      await this.ctx.storage.setAlarm(expiresAt);
+      if(this.load()) return fail("Code collision, please retry",409);
+      const adminToken=random(24);
+      this.ctx.storage.transactionSync(()=>{
+        this.save(transfer?{kind:"transfer",expiresAt,p,encrypted,textContent:str(form,"textContent")==="true",files:this.storeFiles(entries)}:
+          {kind:"room",expiresAt,p,adminToken,users:[],messages:[],typingUsers:{},files:[],attachments:[]});
+      });
+      return json(transfer?{code,expiresAt}:{code,adminToken,expiresAt},201);
+    }
+    if(!s) return fail("Not found or expired",404);
+    if(action==="metadata" || action==="download") {
+      if(!["GET","POST"].includes(method)) return fail("Method not allowed",405);
+      if(s.kind==="room") {
+        if(action!=="download" || !parts[1]) return fail("Not found",404);
+        return this.download(s.attachments.find(f=>f.id===parts[1]),url.searchParams.get("inline")==="1");
+      }
+      let password="";
+      if(method==="POST") {
+        if(Number(req.headers.get("content-length"))>1024) return fail("Invalid password");
+        const raw=await req.text();
+        if(raw.length>1024) return fail("Invalid password");
+        try{password=JSON.parse(raw).password;}catch{return fail("Invalid password");}
+      }
+      if(!await matches(password,s.p)) return fail("Password required or incorrect",401,{requiresPassword:true});
+      if(s.expiresAt<=Date.now()) return fail("Not found or expired",404);
+      if(action==="metadata") return json({expiresAt:s.expiresAt,isEncrypted:s.encrypted,textContent:s.textContent,files:s.files.map(({id,...f})=>f)});
+      const index=Number(url.searchParams.get("index")||0);
+      if(!Number.isSafeInteger(index)||index<0) return fail("Invalid file index");
+      return this.download(s.files[index]);
+    }
+    if(s.kind!=="room") return fail("Not found",404);
+    const user=()=>s.users.find(u=>u.token===token(req));
+    if(action==="room" && parts.length===1 && method==="GET") {
+      const me=user();
+      if(!me) return json({password:!!s.p,expiresAt:s.expiresAt,authenticated:false});
+      return json({password:!!s.p,expiresAt:s.expiresAt,authenticated:true,username:me.username,
+        users:s.users.map(({username,avatar})=>({username,avatar})),messages:s.messages,files:s.files,
+        typingUsers:Object.fromEntries(Object.entries(s.typingUsers).filter(([,t])=>Date.now()-t<5000))});
+    }
+    if(action==="room" && parts[1]==="join" && method==="POST") {
+      const form=await boundedForm(req);
+      if(!await matches(str(form,"password"),s.p)) return fail("Incorrect room password",401);
+      s=this.load();
+      if(!s||s.expiresAt<=Date.now()) return fail("Room expired",404);
+      const username=str(form,"username").trim(), avatar=str(form,"avatar");
+      if(!username||username.length>24||["__proto__","constructor","prototype"].includes(username.toLowerCase())||!["😎","🤖","👻","👽","🦊"].includes(avatar)) return fail("Invalid identity");
+      if(s.users.length>=12) return fail("Room is full",409);
+      if(s.users.some(u=>u.username.toLowerCase()===username.toLowerCase())) return fail("Username already taken",409);
+      const t=random(24);s.users.push({username,avatar,token:t});this.save(s);return json({token:t,username},201);
+    }
+    if(action==="room" && parts.length===1 && method==="DELETE") {
+      if(token(req)!==s.adminToken) return fail("Admin access required",403);
+      this.clear(); await this.ctx.storage.deleteAlarm();return json({ok:true});
+    }
+    if(!user()) return fail("Join the room first",401);
+    if(action==="attachment" && method==="POST") {
+      const form=await boundedForm(req), entries=await this.writeFiles(asFiles(form),form,false);
+      if(entries.length!==1) return fail("One attachment at a time");
+      s=this.load();if(!s||s.expiresAt<=Date.now()) return fail("Room expired",404);
+      if(!user()) return fail("Join the room first",401);
+      if(s.attachments.length>=20||s.attachments.reduce((n,f)=>n+f.size,0)+entries[0].size>MAX_ROOM_BYTES) return fail("Room attachment quota reached",413);
+      let f;this.ctx.storage.transactionSync(()=>{[f]=this.storeFiles(entries);s.attachments.push({...f,owner:user().username});this.save(s);});
+      return json({code:code+"."+f.id},201);
+    }
+    if(action!=="room") return fail("Not found",404);
+    if(parts[1]==="message" && parts.length===2 && method==="POST") {
+      const form=await boundedForm(req);
+      s=this.load();if(!s||s.expiresAt<=Date.now())return fail("Room expired",404);
+      const me=user();if(!me)return fail("Join the room first",401);
+      const type=str(form,"type"), content=str(form,"content"), replyTo=str(form,"replyTo");
+      if(!["text","voice","file"].includes(type)||!content.trim()||content.length>2000) return fail("Invalid message (maximum 2,000 characters)");
+      let finalContent=content;
+      if(type!=="text"){
+        let fileCode;try{fileCode=type==="voice"?content:JSON.parse(content).code;}catch{return fail("Invalid attachment");}
+        const f=s.attachments.find(x=>code+"."+x.id===fileCode&&x.owner===me.username);
+        if(!f)return fail("Unknown attachment");
+        if(type==="voice"&&!/^audio\//.test(f.type))return fail("Invalid audio");
+        if(type==="file"){finalContent=JSON.stringify({code:fileCode,name:f.filename,type:f.type});if(!s.files.some(x=>x.code===fileCode))s.files.push({code:fileCode,name:f.filename});}
+      }
+      s.messages.push({id:random(),type,content:finalContent,sender:me.username,avatar:me.avatar,replyTo:s.messages.some(m=>m.id===replyTo)?replyTo:null,seenBy:[me.username]});
+      s.messages=s.messages.slice(-100);delete s.typingUsers[me.username];this.save(s);return json({ok:true},201);
+    }
+    if(parts[1]==="message" && parts.length===3 && method==="DELETE") {
+      const m=s.messages.find(m=>m.id===parts[2]);if(!m)return fail("Message not found",404);
+      if(m.sender!==user().username)return fail("Forbidden",403);
+      if(m.type!=="text"&&!m.deleted){
+        const id=(m.type==="voice"?m.content:JSON.parse(m.content).code).split(".")[1];
+        this.ctx.storage.transactionSync(()=>{this.sql.exec("DELETE FROM chunks WHERE file=?",id);s.attachments=s.attachments.filter(f=>f.id!==id);s.files=s.files.filter(f=>f.code!==code+"."+id);m.deleted=true;m.content="Message deleted";this.save(s);});
+      }else{m.deleted=true;m.content="Message deleted";this.save(s);}
+      return json({ok:true});
+    }
+    if(parts[1]==="typing" && method==="POST"){
+      const form=await boundedForm(req);
+      s=this.load();if(!s||s.expiresAt<=Date.now()||!user())return fail("Room expired or unauthorized",401);
+      if(str(form,"isTyping")==="true")s.typingUsers[user().username]=Date.now();else delete s.typingUsers[user().username];
+      this.save(s);return json({ok:true});
+    }
+    if(parts[1]==="read" && method==="POST"){
+      const name=user().username;let changed=false;
+      for(const m of s.messages)if(!m.seenBy.includes(name)){m.seenBy.push(name);changed=true;}
+      if(changed)this.save(s);return json({ok:true});
+    }
+    return fail("Not found",404);
+  }
+}

@@ -28,15 +28,15 @@ export default function RoomPage() {
         method: "POST",
         body: formData
       });
-      if (!res.ok) throw new Error("Failed to create room");
       const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to create room");
       
       // Store admin token securely (in zustand or local storage)
       addAdminToken(data.code, data.adminToken);
       
-      router.push(`/room/${data.code}`);
+      router.push(`/room/session?code=${data.code}`);
     } catch (err) {
-      alert("Failed to create room");
+      alert(err instanceof Error ? err.message : "Failed to create room");
     } finally {
       setIsCreating(false);
     }
@@ -44,8 +44,8 @@ export default function RoomPage() {
 
   const handleJoinRoom = (e: React.FormEvent) => {
     e.preventDefault();
-    if (joinCode.length > 0) {
-      router.push(`/room/${joinCode.toUpperCase()}`);
+    if (/^[A-F0-9]{16}$/.test(joinCode.toUpperCase())) {
+      router.push(`/room/session?code=${joinCode.toUpperCase()}`);
     }
   };
 
@@ -101,10 +101,10 @@ export default function RoomPage() {
             <form onSubmit={handleJoinRoom} className="flex gap-2">
               <input 
                 type="text" value={joinCode} onChange={(e) => setJoinCode(e.target.value)}
-                placeholder="ROOM CODE" maxLength={6}
+                placeholder="16-CHAR ROOM CODE" maxLength={16}
                 className="flex-1 px-4 py-3 rounded-xl bg-background border border-border focus:border-brand outline-none transition-colors uppercase font-mono tracking-widest text-center"
               />
-              <button type="submit" disabled={!joinCode} className="px-6 rounded-xl bg-foreground text-background font-medium disabled:opacity-50 flex items-center justify-center">
+              <button type="submit" disabled={!/^[A-F0-9]{16}$/.test(joinCode.toUpperCase())} className="px-6 rounded-xl bg-foreground text-background font-medium disabled:opacity-50 flex items-center justify-center">
                 <ArrowRight size={20} />
               </button>
             </form>

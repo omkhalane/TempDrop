@@ -44,8 +44,10 @@ export default function Home() {
     if (sendMode === "media" && files.length === 0) return;
     if (sendMode === "text" && !textContent.trim()) return;
 
+    if (isEncrypted && !password) { alert("Set a password to enable encryption."); return; }
+    if (files.length > 10 || files.reduce((n, f) => n + f.size, 0) > 8 * 1024 * 1024 - 160) { alert("Choose up to 10 files, 8 MiB total."); return; }
     setIsUploading(true);
-    setUploadProgress(10);
+    setUploadProgress(0);
     
     try {
       const formData = new FormData();
@@ -64,10 +66,7 @@ export default function Home() {
         const { encryptFile } = await import('@/lib/crypto');
         for (let i = 0; i < uploadFiles.length; i++) {
           const { encryptedBlob, salt, iv } = await encryptFile(uploadFiles[i], password);
-          if (i === 0) { // store salt/iv once, assuming same key for all (salt could be shared)
-            if (salt) formData.append("salt", salt);
-            if (iv) formData.append("iv", iv);
-          }
+          formData.append("encryption", JSON.stringify({ salt, iv }));
           formData.append("file", encryptedBlob, uploadFiles[i].name);
         }
         formData.append("isEncrypted", "true");
@@ -83,21 +82,25 @@ export default function Home() {
         formData.append("requiresPassword", "true");
       }
 
-      const progressInterval = setInterval(() => {
-        setUploadProgress(prev => Math.min(prev + 10, 90));
-      }, 100);
-
-      const response = await fetch(`${apiUrl}/api/upload`, {
-        method: "POST",
-        body: formData,
+      const data = await new Promise<{ code: string }>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open("POST", `${apiUrl}/api/upload`);
+        xhr.timeout = 120000;
+        xhr.upload.onprogress = (event) => {
+          if (event.lengthComputable) setUploadProgress(Math.min(99, Math.round(event.loaded / event.total * 100)));
+        };
+        xhr.onerror = () => reject(new Error("Network unavailable"));
+        xhr.ontimeout = () => reject(new Error("Upload timed out"));
+        xhr.onload = () => {
+          try {
+            const result = JSON.parse(xhr.responseText);
+            if (xhr.status >= 200 && xhr.status < 300 && result.code) resolve(result);
+            else reject(new Error(result.error || "Upload failed"));
+          } catch { reject(new Error("Service unavailable; check deployment.")); }
+        };
+        xhr.send(formData);
       });
-
-      clearInterval(progressInterval);
       setUploadProgress(100);
-
-      if (!response.ok) throw new Error("Upload failed");
-
-      const data = await response.json();
       setResultCode(data.code);
       
       addTransfer({
@@ -109,7 +112,7 @@ export default function Home() {
 
     } catch (error) {
       console.error(error);
-      alert("Failed to upload");
+      alert(error instanceof Error ? error.message : "Failed to upload");
     } finally {
       setTimeout(() => {
         setIsUploading(false);
@@ -146,22 +149,27 @@ export default function Home() {
   };
 
   const copyLink = () => {
-    const link = `${window.location.origin}/receive?code=${resultCode}`;
+    const link = `${window.location.origin}/?code=${resultCode}`;
     navigator.clipboard.writeText(link);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
 
+  useEffect(() => {
+    const code = new URLSearchParams(window.location.search).get("code")?.toUpperCase();
+    if (code && /^[A-F0-9]{16}$/.test(code)) { setMode("receive"); setReceiveCode(code); }
+  }, []);
+
   // Receive Logic
   const handleReceive = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!receiveCode || receiveCode.length < 6) return;
+    if (!receiveCode || receiveCode.length !== 16) return;
     
     setIsSearching(true);
     setReceiveError(null);
     
     try {
-      let response = await fetch(`${apiUrl}/api/metadata/${receiveCode}`, {
+      const response = await fetch(`${apiUrl}/api/metadata/${receiveCode}`, {
         method: requiresPassword ? 'POST' : 'GET',
         headers: requiresPassword ? { 'Content-Type': 'application/json' } : {},
         body: requiresPassword ? JSON.stringify({ password: receivePassword }) : undefined
@@ -172,7 +180,7 @@ export default function Home() {
       if (!response.ok) {
         if (data.requiresPassword) {
           setRequiresPassword(true);
-          throw new Error("Password required");
+          throw new Error(data.error || "Password required");
         }
         throw new Error(data.error || "File not found or expired");
       }
@@ -201,12 +209,12 @@ export default function Home() {
       
       if (metadata.isEncrypted && receivePassword) {
          const { decryptFile } = await import('@/lib/crypto');
-         blob = await decryptFile(blob, receivePassword, metadata.salt, metadata.iv, fileMeta.type);
+         blob = await decryptFile(blob, receivePassword, fileMeta.salt, fileMeta.iv, fileMeta.type);
       }
 
       if (metadata.textContent && index === 0) {
         const text = await blob.text();
-        navigator.clipboard.writeText(text);
+        await navigator.clipboard.writeText(text);
         alert("Text copied to clipboard!");
         setIsDownloading(false);
         return;
@@ -217,9 +225,9 @@ export default function Home() {
       a.href = url;
       a.download = fileMeta.filename;
       a.click();
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (err) {
-      alert("Failed to download file");
+      alert("Download failed or incorrect encryption password.");
     } finally {
       setIsDownloading(false);
     }
@@ -265,7 +273,7 @@ export default function Home() {
               Secure <span className="text-gradient">Transmission</span>
             </h1>
             <p className="text-foreground/50 text-lg md:text-xl max-w-xl mx-auto font-medium">
-              Industry-grade ephemeral file sharing. Zero logs. Zero traces. End-to-end encrypted architecture.
+              Temporary file and text sharing with optional browser-side encryption.
             </p>
           </motion.div>
         </div>
@@ -312,7 +320,7 @@ export default function Home() {
                     >
                       <Upload size={32} className="text-foreground/40 mb-4" />
                       <h3 className="font-semibold text-lg mb-1">Click or drag files here</h3>
-                      <p className="text-sm text-foreground/50">Supports all formats • Max 1GB total</p>
+                      <p className="text-sm text-foreground/50">Supports all formats • Max 8 MiB total · 10 files</p>
                     </div>
 
                     {files.length > 0 && (
@@ -371,7 +379,7 @@ export default function Home() {
                     <div>
                       <label className="text-xs font-medium text-foreground/60 mb-1 block">Password Protect</label>
                       <input 
-                        type="password" placeholder="Optional password" value={password} onChange={(e) => setPassword(e.target.value)}
+                        type="password" placeholder="Optional password" value={password} maxLength={128} onChange={(e) => { setPassword(e.target.value); if (!e.target.value) setIsEncrypted(false); }}
                         className="w-full p-3 rounded-xl bg-background border border-border outline-none text-sm"
                       />
                     </div>
@@ -391,7 +399,7 @@ export default function Home() {
                   disabled={sendMode === "media" ? files.length === 0 : !textContent.trim()}
                   className="w-full mt-6 py-4 rounded-xl bg-foreground text-background font-bold hover:opacity-90 disabled:opacity-50 transition-all text-lg"
                 >
-                  Encrypt & Send
+                  Send transfer
                 </button>
               </div>
             </motion.div>
@@ -405,9 +413,9 @@ export default function Home() {
                   
                   <form onSubmit={handleReceive} className="space-y-4">
                     <input 
-                      type="text" value={receiveCode} onChange={(e) => { setReceiveCode(e.target.value.toUpperCase()); setReceiveError(null); }}
-                      placeholder="ENTER 6-DIGIT CODE" maxLength={6}
-                      className="w-full text-center text-3xl font-bold tracking-[0.2em] p-4 rounded-xl bg-background border border-border focus:border-brand outline-none uppercase"
+                      type="text" value={receiveCode} onChange={(e) => { setReceiveCode(e.target.value.toUpperCase()); setReceiveError(null); setRequiresPassword(false); setReceivePassword(""); }}
+                      placeholder="ENTER 16-CHARACTER CODE" maxLength={16}
+                      className="w-full text-center text-base sm:text-lg font-bold tracking-wide p-4 rounded-xl bg-background border border-border focus:border-brand outline-none uppercase"
                     />
                     
                     {requiresPassword && (
@@ -422,7 +430,7 @@ export default function Home() {
 
                     {receiveError && <p className="text-red-500 text-sm font-medium">{receiveError}</p>}
                     
-                    <button type="submit" disabled={isSearching || receiveCode.length < 6} className="w-full py-4 rounded-xl bg-foreground text-background font-bold disabled:opacity-50">
+                    <button type="submit" disabled={isSearching || receiveCode.length !== 16} className="w-full py-4 rounded-xl bg-foreground text-background font-bold disabled:opacity-50">
                       {isSearching ? "Searching..." : requiresPassword ? "Unlock" : "Find File"}
                     </button>
                   </form>
@@ -456,7 +464,7 @@ export default function Home() {
               <div className="flex flex-col md:flex-row gap-8 items-center justify-center bg-foreground/5 p-6 rounded-2xl mb-6">
                 <div className="flex-1">
                   <p className="text-sm text-foreground/60 font-medium mb-2 uppercase tracking-wider">Share Code</p>
-                  <div className="text-5xl font-black tracking-widest text-brand font-mono mb-4">{resultCode}</div>
+                  <div className="text-xl sm:text-2xl break-all font-black tracking-wider text-brand font-mono mb-4">{resultCode}</div>
                   <button onClick={copyLink} className="flex items-center gap-2 justify-center w-full py-3 rounded-xl bg-background border border-border hover:border-brand font-medium">
                     {copied ? <Check size={18} className="text-green-500" /> : <Copy size={18} />} {copied ? "Copied Link!" : "Copy Direct Link"}
                   </button>
@@ -488,7 +496,7 @@ export default function Home() {
           {/* Download View */}
           {metadata && (
              <motion.div key="download_view" className="w-full max-w-2xl mx-auto bg-card border border-border p-8 rounded-[2rem] shadow-2xl">
-                <button onClick={() => { setMetadata(null); setReceiveCode(""); }} className="mb-6 flex items-center gap-2 text-sm font-medium text-foreground/60 hover:text-foreground">
+                <button onClick={() => { setMetadata(null); setReceiveCode(""); setReceivePassword(""); setRequiresPassword(false); }} className="mb-6 flex items-center gap-2 text-sm font-medium text-foreground/60 hover:text-foreground">
                   <X size={16} /> Close Viewer
                 </button>
                 

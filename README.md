@@ -1,36 +1,53 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# TempDrop
 
-## Getting Started
+Temporary file and text sharing and collaborative rooms, without an always-on server.
 
-First, run the development server:
+## Architecture
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+A statically exported Next.js UI and a same-origin Cloudflare Worker API run as one deployment. SQLite-backed Durable Objects hold isolated transfers and rooms, with alarms for expiration cleanup. No external database, R2 bucket, paid VM, or publicly exposed API key is required.
+
+## Features and limits
+
+- File and text sharing, copyable links and QR codes, up to 10 files / 8 MiB per transfer (encrypted payload overhead counts).
+- 5 minutes to 24 hours expiry, password access control, optional browser AES-GCM encryption with per-file salt and IV.
+- Rooms lasting 1, 6 or 24 hours: 12 members, most recent 100 messages, 20 attachments / 16 MiB per room, replies, read receipts, typing status and voice recordings.
+- Room polling every 8 seconds when active, 30 seconds in background. No WebSockets or unlimited throughput claims.
+- 16-character random hexadecimal share codes, authenticated room mutations, server-side validation, request rate limits.
+- Room attachment URLs are bearer capabilities: anyone holding the complete URL can download until the room expires or the attachment is removed. Do not share these URLs outside the room.
+- Passwords are transmitted over HTTPS for access control and stored as salted PBKDF2 hashes. Optional client-side encryption is not a zero-knowledge guarantee; rooms and ordinary transfers are not end-to-end encrypted. Expiration blocks API access immediately; alarms schedule deletion, but provider backups and logs are subject to provider policy.
+
+## Deploy on the Cloudflare Workers Free plan
+
+1. Create a Cloudflare account and remain on Workers Free. Enable a free workers.dev subdomain.
+2. Clone this repository, install Node.js 22+ and run:
+
+```sh
+npm ci
+npm run build
+npx --yes wrangler@4 login
+npx --yes wrangler@4 deploy
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Wrangler creates the SQLite Durable Object namespace using the checked-in migration and uploads the static frontend. Open the workers.dev URL printed by Wrangler. No NEXT_PUBLIC_API_URL is needed; Vercel/GitHub Pages alone cannot serve the backend.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Alternatively, import this GitHub repository into Cloudflare Workers Builds with build command `npm run build` and deploy command `npx --yes wrangler@4 deploy`. Select the repository root.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Local development and integration tests
 
-## Learn More
+```sh
+npm ci
+npm run build
+npx --yes wrangler@4 dev --port 8787
+```
 
-To learn more about Next.js, take a look at the following resources:
+Open http://localhost:8787. In a second terminal run `node --test tests/api.test.mjs`. Rebuild the frontend when editing UI code. Tests target a local Worker by default; do not run against production without permission.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Health check: `GET /api/health` (basic API routing only, not storage verification).
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Free-tier constraints
 
-## Deploy on Vercel
+Cloudflare Workers Free currently provides 100,000 Worker requests/day and supports SQLite-backed Durable Objects subject to separate request, duration and storage limits. Free quota exhaustion can make the service unavailable until reset; there is no guarantee of unlimited transfers. Keep the account on Free to avoid usage-based charges. Rate limiting is approximate and not a complete abuse-prevention system. See [Workers limits](https://developers.cloudflare.com/workers/platform/limits/) and [Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/).
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## CI
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+The GitHub Actions workflow builds the exported frontend and runs API integration tests against a local Wrangler instance. Production deployment requires an authorized Cloudflare account.

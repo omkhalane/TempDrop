@@ -10,19 +10,19 @@ export default function AboutPage() {
         <div className="text-center relative">
            <Zap className="w-16 h-16 text-brand mx-auto mb-4" />
            <h1 className="text-5xl md:text-6xl font-bold tracking-tight mb-4 text-gradient">About TempDrop</h1>
-           <p className="text-foreground/70 text-lg max-w-2xl mx-auto">Industry-grade ephemeral file sharing. Zero logs. Zero traces. End-to-end encrypted architecture.</p>
+           <p className="text-foreground/70 text-lg max-w-2xl mx-auto">Temporary file sharing and collaborative rooms.</p>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
            <div className="p-8 border border-border glass rounded-2xl">
               <Shield className="text-brand w-10 h-10 mb-4" />
-              <h3 className="text-xl font-bold mb-2">Zero Knowledge</h3>
-              <p className="text-foreground/60 text-sm">Our servers never see your data. Files are encrypted client-side using AES-256-GCM before they leave your browser.</p>
+              <h3 className="text-xl font-bold mb-2">Optional encryption</h3>
+              <p className="text-foreground/60 text-sm">Confidential mode encrypts file contents in the browser using AES-256-GCM. Passwords are sent to the service for access control; rooms are not end-to-end encrypted.</p>
            </div>
            <div className="p-8 border border-border glass rounded-2xl">
               <Clock className="text-brand w-10 h-10 mb-4" />
               <h3 className="text-xl font-bold mb-2">Self-Destructing</h3>
-              <p className="text-foreground/60 text-sm">Every byte is automatically purged from our Cloudflare R2 object storage upon expiration. Absolutely no backups.</p>
+              <p className="text-foreground/60 text-sm">Transfers and rooms stop being accessible at expiration. Cloudflare Durable Object alarms schedule deletion of their stored contents.</p>
            </div>
         </div>
       </motion.div>
