@@ -4,6 +4,7 @@ import { useEffect, useState, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { useStore } from "@/store/useStore";
 import { RoomAttachment } from "@/components/RoomAttachment";
+import {SafeRichText} from "@/components/SafeRichText";
 import {QRCodeSVG} from "qrcode.react";
 import { 
   Send, Upload, X, Clock, Users, Mic, Square, Trash2, 
@@ -436,7 +437,7 @@ export default function RoomWorkspace() {
                             </div>
                           )}
 
-                          {msg.deleted?<p>Message deleted</p>:msg.type === 'text' && <p className="break-all whitespace-pre-wrap">{msg.content}</p>}
+                          {msg.deleted?<p>Message deleted</p>:msg.type === 'text' && <SafeRichText value={String(msg.content)}/>}
                           {msg.editedAt&&!msg.deleted&&<small className="text-xs">Edited</small>}
                           {msg.createdAt&&<small className="text-xs text-foreground/70">{new Date(msg.createdAt).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}</small>}
                           {msg.type === 'voice' && !isDeleted && (

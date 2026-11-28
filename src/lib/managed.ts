@@ -1,5 +1,10 @@
 export type ManagedTransfer={code:string;adminToken:string;expiresAt:number;title:string};
-const KEY="tempdrop-managed-v1";
-export function readManaged():ManagedTransfer[]{try{const entries=JSON.parse(sessionStorage.getItem(KEY)||"[]");return Array.isArray(entries)?entries.filter(e=>e&&/^[A-F0-9]{16}$/.test(e.code)&&/^[A-F0-9]{48}$/.test(e.adminToken)&&Number.isFinite(e.expiresAt)).slice(0,30):[];}catch{return [];}}
-export function rememberTransfer(value:ManagedTransfer){try{sessionStorage.setItem(KEY,JSON.stringify([value,...readManaged().filter(e=>e.code!==value.code)].slice(0,30)));}catch{}}
-export function forgetTransfer(code:string){try{sessionStorage.setItem(KEY,JSON.stringify(readManaged().filter(e=>e.code!==code)));}catch{}}
+const KEY="tempdrop-managed-v1",PERSIST="zerodrop-managed-persistent-v1";
+function read(storage:Storage,key:string):ManagedTransfer[]{try{const items=JSON.parse(storage.getItem(key)||"[]");return Array.isArray(items)?items.filter(e=>e&&/^[A-F0-9]{16}$/.test(e.code)&&/^[A-F0-9]{48}$/.test(e.adminToken)&&Number.isFinite(e.expiresAt)&&typeof e.title==="string"&&e.expiresAt>Date.now()).slice(0,30):[];}catch{return [];}}
+function write(storage:Storage,key:string,items:ManagedTransfer[]){storage.setItem(key,JSON.stringify(items.slice(0,30)));}
+export function persistentEnabled(){try{return localStorage.getItem("zd-persistent-history")==="yes";}catch{return false;}}
+export function setPersistentEnabled(value:boolean){try{if(value)localStorage.setItem("zd-persistent-history","yes");else{localStorage.removeItem(PERSIST);localStorage.removeItem("zd-persistent-history");}return true;}catch{return false;}}
+export function readManaged():ManagedTransfer[]{try{const local=persistentEnabled()?read(localStorage,PERSIST):[],tab=read(sessionStorage,KEY);const entries=new Map<string,ManagedTransfer>();for(const e of [...local,...tab]){const old=entries.get(e.code);if(!old||e.expiresAt>=old.expiresAt)entries.set(e.code,e);}const result=Array.from(entries.values()).slice(0,30);try{if(persistentEnabled())write(localStorage,PERSIST,local);write(sessionStorage,KEY,tab);}catch{}return result;}catch{return [];}}
+export function rememberTransfer(value:ManagedTransfer){let saved=false;try{write(sessionStorage,KEY,[value,...read(sessionStorage,KEY).filter(e=>e.code!==value.code)]);saved=true;}catch{}if(persistentEnabled())try{write(localStorage,PERSIST,[value,...read(localStorage,PERSIST).filter(e=>e.code!==value.code)]);saved=true;}catch{}return saved;}
+export function forgetTransfer(code:string){try{write(sessionStorage,KEY,read(sessionStorage,KEY).filter(e=>e.code!==code));}catch{}try{write(localStorage,PERSIST,read(localStorage,PERSIST).filter(e=>e.code!==code));}catch{}}
+export function clearManaged(){try{sessionStorage.removeItem(KEY);}catch{}try{localStorage.removeItem(PERSIST);}catch{}}

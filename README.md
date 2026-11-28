@@ -24,6 +24,10 @@ ZeroDrop is a web-only product, including PWA support. Native apps and app-store
 
 ## Features and limits
 
+- Local settings, opt-in persistent sender-management history, keyboard shortcuts and a web/PWA guide. Persistent history stores management credentials on this browser; expired entries are pruned when opened and can be cleared.
+- Web Share Target: compatible installed browsers can import bounded file/text drafts through the service worker, which stores only one short-lived local draft; review is required before any upload. Unsupported browsers can share manually. Expired local drafts are pruned on navigation, not by a guaranteed background timer.
+- Safe rich text in rooms and snippets (headings, lists, bold, inline code and fenced keyword-highlighted code; no raw HTML or automatic external resources), contact vCards, permission-based location notes and cloud download progress with byte-count verification.
+
 - Live Call (`/calls`): one-to-one WebRTC audio/video/screen sharing with explicit microphone/camera permissions, receive-only join, media controls, screen-track replacement, hang up and a symmetric DTLS fingerprint safety code for independent comparison. Temporary authenticated signaling reuses Direct Drop. No TURN, recording, group calling or cloud media storage; the signaling server is trusted unless peers compare the code out of band.
 - Capture Studio (`/capture`): local-only camera or screen recording, optional audio, 60-second/20 MiB limits, preview, download and discard. Screen/audio capture support depends on the browser. No upload occurs automatically.
 
