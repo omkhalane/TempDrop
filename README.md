@@ -8,6 +8,9 @@ A statically exported Next.js UI and a same-origin Cloudflare Worker API run as 
 
 ## Features and limits
 
+- Mixed bundles combine documents, images, video, voice, and text/links. Paste copied files, use a mobile camera picker, or record a voice note (up to 60 seconds). Safe raster image, audio, video and plain-text previews are generated locally after download; other files are download-only. Download a whole bundle as a client-generated ZIP.
+- Room message editing and authenticated attachment access; member departure API. Contact and support pages use real GitHub links instead of mock messaging or payment forms.
+
 - Accessible keyboard-first sharing, paste a complete receive link, preview/copy text, download files, cancel an upload, revoke a new transfer from its result screen. Revocation cannot undo downloaded copies.
 
 - File and text sharing, copyable links and QR codes, up to 10 files / 8 MiB per transfer (encrypted payload overhead counts).

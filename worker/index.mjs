@@ -114,7 +114,7 @@ export class Drop {
       const f=files[i], id=random(), data=await f.arrayBuffer();
       const meta=encrypted?JSON.parse(encryption[i]):{};
       if(encrypted && (!/^[A-Za-z0-9+/]{22}==$/.test(meta.salt)||!/^[A-Za-z0-9+/]{16}$/.test(meta.iv))) throw new Error("Invalid encryption metadata");
-      entries.push({id,filename:f.name.slice(0,180),size:f.size,type:f.type.slice(0,100),salt:meta.salt,iv:meta.iv,data});
+      entries.push({id,filename:(f.name.replace(/[\\/\x00-\x1f\x7f]/g,"_").trim()||"file").slice(0,180),size:f.size,type:f.type.slice(0,100),salt:meta.salt,iv:meta.iv,data});
     }
     return entries;
   }
@@ -216,13 +216,19 @@ export class Drop {
         if(inputFiles.length!==1||inputFiles[0].size>400016) return fail("Text limit: 100,000 characters",413);
         if(!encrypted && (await inputFiles[0].text()).length>100000) return fail("Text limit: 100,000 characters",413);
       }
+      const noteRaw=str(form,"noteIndex");
+      const noteIndex=noteRaw===""?null:Number(noteRaw);
+      if(transfer && noteIndex!==null){
+        if(!Number.isInteger(noteIndex)||noteIndex<0||noteIndex>=inputFiles.length||inputFiles[noteIndex].size>400016) return fail("Invalid note or text limit exceeded",413);
+        if(!encrypted && (await inputFiles[noteIndex].text()).length>100000) return fail("Text limit: 100,000 characters",413);
+      }
       const entries=transfer?await this.writeFiles(inputFiles,form,encrypted):[];
       if(this.load()) return fail("Code collision, please retry",409);
       await this.ctx.storage.setAlarm(expiresAt);
       if(this.load()) return fail("Code collision, please retry",409);
       const adminToken=random(24);
       this.ctx.storage.transactionSync(()=>{
-        this.save(transfer?{kind:"transfer",expiresAt,p,encrypted,adminToken,textContent:str(form,"textContent")==="true",files:this.storeFiles(entries)}:
+        this.save(transfer?{kind:"transfer",expiresAt,p,encrypted,adminToken,noteIndex,textContent:str(form,"textContent")==="true",files:this.storeFiles(entries)}:
           {kind:"room",expiresAt,p,adminToken,users:[],messages:[],typingUsers:{},files:[],attachments:[]});
       });
       return json({code,adminToken,expiresAt},201);
@@ -243,13 +249,14 @@ export class Drop {
       let password="";
       if(method==="POST") {
         if(Number(req.headers.get("content-length"))>1024) return fail("Invalid password");
-        const raw=await req.text();
+        const reader=req.body?.getReader();let raw="";let length=0;const decoder=new TextDecoder();
+        if(reader){try{while(true){const {done,value}=await reader.read();if(done)break;length+=value.byteLength;if(length>1024){await reader.cancel();return fail("Invalid password");}raw+=decoder.decode(value,{stream:true});}raw+=decoder.decode();}finally{reader.releaseLock();}}
         if(raw.length>1024) return fail("Invalid password");
         try{password=JSON.parse(raw).password;}catch{return fail("Invalid password");}
       }
       if(!await matches(password,s.p)) return fail("Password required or incorrect",401,{requiresPassword:true});
       if(s.expiresAt<=Date.now()) return fail("Not found or expired",404);
-      if(action==="metadata") return json({expiresAt:s.expiresAt,isEncrypted:s.encrypted,textContent:s.textContent,files:s.files.map(({id,...f})=>f)});
+      if(action==="metadata") return json({expiresAt:s.expiresAt,isEncrypted:s.encrypted,textContent:s.textContent,noteIndex:s.noteIndex??(s.textContent?0:null),files:s.files.map(({id,...f})=>f)});
       const index=Number(url.searchParams.get("index")||0);
       if(!Number.isSafeInteger(index)||index<0) return fail("Invalid file index");
       return this.download(s.files[index]);
@@ -271,7 +278,7 @@ export class Drop {
       const username=str(form,"username").trim(), avatar=str(form,"avatar");
       if(!username||username.length>24||["__proto__","constructor","prototype"].includes(username.toLowerCase())||!["😎","🤖","👻","👽","🦊"].includes(avatar)) return fail("Invalid identity");
       if(s.users.length>=12) return fail("Room is full",409);
-      if(s.users.some(u=>u.username.toLowerCase()===username.toLowerCase())) return fail("Username already taken",409);
+      if(s.users.some(u=>u.username.toLowerCase()===username.toLowerCase()) || s.messages.some(m=>m.sender.toLowerCase()===username.toLowerCase()) || s.attachments.some(f=>f.owner.toLowerCase()===username.toLowerCase())) return fail("Username already taken",409);
       const t=random(24);s.users.push({username,avatar,token:t});this.save(s);return json({token:t,username},201);
     }
     if(action==="room" && parts.length===1 && method==="DELETE") {
@@ -279,6 +286,9 @@ export class Drop {
       this.clear(); await this.ctx.storage.deleteAlarm();return json({ok:true});
     }
     if(!user()) return fail("Join the room first",401);
+    if(action==="room" && parts[1]==="leave" && parts.length===2 && method==="POST"){
+      const me=user();s.users=s.users.filter(u=>u.token!==me.token);delete s.typingUsers[me.username];this.save(s);return json({ok:true});
+    }
     if(action==="attachment" && method==="POST") {
       const form=await boundedForm(req), entries=await this.writeFiles(asFiles(form),form,false);
       if(entries.length!==1) return fail("One attachment at a time");
@@ -300,11 +310,19 @@ export class Drop {
         let fileCode;try{fileCode=type==="voice"?content:JSON.parse(content).code;}catch{return fail("Invalid attachment");}
         const f=s.attachments.find(x=>code+"."+x.id===fileCode&&x.owner===me.username);
         if(!f)return fail("Unknown attachment");
+        if(s.messages.some(m=>!m.deleted&&((m.type==="voice"&&m.content===fileCode)||(m.type==="file"&&JSON.parse(m.content).code===fileCode))))return fail("Attachment already shared",409);
         if(type==="voice"&&!/^audio\//.test(f.type))return fail("Invalid audio");
         if(type==="file"){finalContent=JSON.stringify({code:fileCode,name:f.filename,type:f.type});if(!s.files.some(x=>x.code===fileCode))s.files.push({code:fileCode,name:f.filename});}
       }
-      s.messages.push({id:random(),type,content:finalContent,sender:me.username,avatar:me.avatar,replyTo:s.messages.some(m=>m.id===replyTo)?replyTo:null,seenBy:[me.username]});
+      s.messages.push({id:random(),createdAt:Date.now(),type,content:finalContent,sender:me.username,avatar:me.avatar,replyTo:s.messages.some(m=>m.id===replyTo)?replyTo:null,seenBy:[me.username]});
       s.messages=s.messages.slice(-100);delete s.typingUsers[me.username];this.save(s);return json({ok:true},201);
+    }
+    if(parts[1]==="message" && parts.length===3 && method==="PATCH"){
+      const form=await boundedForm(req);s=this.load();if(!s||s.expiresAt<=Date.now()||!user())return fail("Room expired or unauthorized",401);
+      const m=s.messages.find(m=>m.id===parts[2]);if(!m)return fail("Message not found",404);
+      if(m.sender!==user().username)return fail("Forbidden",403);
+      const content=str(form,"content");if(m.type!=="text"||m.deleted||!content.trim()||content.length>2000)return fail("Invalid text message");
+      m.content=content;m.editedAt=Date.now();m.seenBy=[user().username];this.save(s);return json({ok:true});
     }
     if(parts[1]==="message" && parts.length===3 && method==="DELETE") {
       const m=s.messages.find(m=>m.id===parts[2]);if(!m)return fail("Message not found",404);

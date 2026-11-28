@@ -37,6 +37,9 @@ test("room access, two users, replies, read receipts, files and destruction",asy
   await body(await post("/typing",b,{isTyping:"true"}),200);
   const after=await body(await request(path,{headers:auth(a)}),200);assert.equal(after.messages[1].replyTo,snap.messages[0].id);assert.ok(after.messages[0].seenBy.includes("Bob"));assert.ok(after.typingUsers.Bob);
   await body(await request(path+"/message/"+snap.messages[0].id,{method:"DELETE",headers:auth(b)}),403);
+  await body(await request(path+"/message/"+snap.messages[0].id,{method:"PATCH",headers:auth(b),body:form({content:"forbidden"})}),403);
+  await body(await request(path+"/message/"+snap.messages[0].id,{method:"PATCH",headers:auth(a),body:form({content:"Edited hello"})}),200);
+  const edited=await body(await request(path,{headers:auth(b)}),200);assert.equal(edited.messages[0].content,"Edited hello");assert.ok(edited.messages[0].editedAt);
   const attachment=form({});attachment.append("file",new Blob(["attachment"]),"note.txt");
   const file=await body(await request("/api/upload",{method:"POST",headers:{...auth(a),"X-Room-Code":code},body:attachment}),201);
   await body(await post("/message",a,{type:"file",content:JSON.stringify({code:file.code})}),201);
@@ -46,6 +49,7 @@ test("room access, two users, replies, read receipts, files and destruction",asy
   const audio=await body(await request("/api/upload",{method:"POST",headers:{...auth(a),"X-Room-Code":code},body:voice}),201);
   await body(await post("/message",a,{type:"voice",content:audio.code}),201);
   const audioResponse=await request("/api/download/"+audio.code+"?inline=1",{headers:auth(b)});assert.equal(audioResponse.headers.get("content-type"),"audio/webm");
+  await body(await request(path+"/leave",{method:"POST",headers:auth(b)}),200);await body(await request("/api/download/"+file.code,{headers:auth(b)}),401);
   await body(await request(path,{method:"DELETE",headers:auth(a)}),403);
   await body(await request(path,{method:"DELETE",headers:auth(adminToken)}),200);
   await body(await request(path),404);await body(await request("/api/download/"+file.code),404);
@@ -53,4 +57,4 @@ test("room access, two users, replies, read receipts, files and destruction",asy
 
 test("empty uploads are rejected",async()=>{const missing=form({expiration:"300"});await body(await request("/api/upload",{method:"POST",body:missing}),413);});
 
-test("sender can revoke a transfer and guests cannot",async()=>{const f=form({expiration:"300"});f.append("file",new Blob(["revoke me"]),"revoke.txt");const {code,adminToken}=await body(await request("/api/upload",{method:"POST",body:f}),201);await body(await request("/api/transfer/"+code,{method:"DELETE"}),403);await body(await request("/api/transfer/"+code,{method:"DELETE",headers:auth(adminToken)}),200);await body(await request("/api/metadata/"+code),404);});
+test("sender can revoke a transfer and guests cannot",async()=>{const f=form({expiration:"300",noteIndex:"1"});f.append("file",new Blob(["revoke me"]),"revoke.txt");f.append("file",new Blob(["note"],{type:"text/plain"}),"message.txt");const {code,adminToken}=await body(await request("/api/upload",{method:"POST",body:f}),201);const meta=await body(await request("/api/metadata/"+code),200);assert.equal(meta.noteIndex,1);assert.equal(meta.files.length,2);await body(await request("/api/transfer/"+code,{method:"DELETE"}),403);await body(await request("/api/transfer/"+code,{method:"DELETE",headers:auth(adminToken)}),200);await body(await request("/api/metadata/"+code),404);});

@@ -71,7 +71,7 @@ export async function encryptFile(file: File, password?: string): Promise<{ encr
 
 export async function decryptFile(blob: Blob, password?: string, saltBase64?: string, ivBase64?: string, originalType?: string): Promise<Blob> {
   if (!password || !saltBase64 || !ivBase64) {
-    return blob; // Not encrypted
+    throw new Error("Encryption metadata or password is missing.");
   }
 
   const salt = base64ToArrayBuffer(saltBase64);
