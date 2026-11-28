@@ -1,12 +1,7 @@
 # Engineering roadmap
 
-## Release gates
-Build, API authorization and race tests, browser smoke and axe, then production checks. No dummy controls or claims of unlimited free storage/relay.
+Implemented in this release: authenticated WebSocket invalidation and presence, file request inboxes, basic snippet previews, CLI, appearance options, manifest and safe offline fallback.
 
-## Next releases
-- WebSocket hibernation, presence and reconnect.
-- Multi-file direct transfer, streaming, resume, trusted devices, TURN quotas.
-- File requests, QR scanning, nearby discovery, snippets and Markdown.
-- PWA, themes, localization, manual accessibility, media processing.
-- Voice/video calls, screen sharing, independently reviewed E2EE rooms.
-- CLI, SDK, OpenAPI, native clients, load tests, dependency remediation and incident metrics.
+Remaining work: multi-file direct streaming/resume; QR camera scanning; trusted device and nearby discovery; TURN budget; voice/video/screen share; independently audited E2EE rooms; SDK/OpenAPI completeness, native clients, localization, manual assistive technology and real device tests; dependency remediation and load/incident metrics. No feature is declared complete without tests.
+
+Application-level daily/monthly quota enforcement, signed anonymous identity, IP budgets, global pause, and status dashboard added. Cloudflare account analytics integration requires separate read-only credentials and is not implemented. CAPTCHA/Turnstile is optional future hardening; no device fingerprinting.
