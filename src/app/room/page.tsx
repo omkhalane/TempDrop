@@ -18,6 +18,7 @@ export default function RoomPage() {
   const router = useRouter();
 
   const handleCreateRoom = async () => {
+    if (roomPassword && roomPassword.length<8) { alert("Use at least 8 characters for your room password."); return; }
     setIsCreating(true);
     try {
       const formData = new FormData();
@@ -62,7 +63,7 @@ export default function RoomPage() {
             </div>
             
             <h1 className="text-3xl font-bold mb-2">TempDrop Rooms</h1>
-            <p className="text-foreground/60 mb-8 text-sm">Self-destructing collaborative workspaces with chat and media sharing.</p>
+            <p className="text-foreground/60 mb-8 text-sm">Temporary rooms with chat, voice and files. Up to 12 members and 16 MiB of attachments.</p>
 
             <div className="space-y-4 mb-6 bg-foreground/5 p-5 rounded-2xl text-left">
               <div>
@@ -79,14 +80,14 @@ export default function RoomPage() {
               <div>
                 <label className="text-xs font-medium text-foreground/60 mb-1 flex items-center gap-2"><Lock size={14}/> Room Password (Optional)</label>
                 <input 
-                  type="password" placeholder="Leave empty for public room" value={roomPassword} onChange={(e) => setRoomPassword(e.target.value)}
+                  type="password" placeholder="Optional · 8+ characters" maxLength={128} value={roomPassword} onChange={(e) => setRoomPassword(e.target.value)}
                   className="w-full p-3 rounded-xl bg-background border border-border outline-none text-sm"
                 />
               </div>
             </div>
 
             <button 
-              onClick={handleCreateRoom} disabled={isCreating}
+              onClick={handleCreateRoom} disabled={isCreating || (roomPassword.length>0 && roomPassword.length<8)}
               className="w-full py-4 rounded-xl bg-brand text-white font-bold hover:opacity-90 disabled:opacity-50 transition-all shadow-lg shadow-brand/20"
             >
               {isCreating ? "Deploying Room..." : "Deploy New Room"}

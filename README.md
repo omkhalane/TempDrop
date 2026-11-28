@@ -13,7 +13,7 @@ A statically exported Next.js UI and a same-origin Cloudflare Worker API run as 
 - Rooms lasting 1, 6 or 24 hours: 12 members, most recent 100 messages, 20 attachments / 16 MiB per room, replies, read receipts, typing status and voice recordings.
 - Room polling every 8 seconds when active, 30 seconds in background. No WebSockets or unlimited throughput claims.
 - 16-character random hexadecimal share codes, authenticated room mutations, server-side validation, request rate limits.
-- Room attachment URLs are bearer capabilities: anyone holding the complete URL can download until the room expires or the attachment is removed. Do not share these URLs outside the room.
+- Room attachment downloads require an authenticated room member token.
 - Passwords are transmitted over HTTPS for access control and stored as salted PBKDF2 hashes. Optional client-side encryption is not a zero-knowledge guarantee; rooms and ordinary transfers are not end-to-end encrypted. Expiration blocks API access immediately; alarms schedule deletion, but provider backups and logs are subject to provider policy.
 
 ## Deploy on the Cloudflare Workers Free plan
@@ -42,7 +42,11 @@ npx --yes wrangler@4 dev --port 8787
 
 Open http://localhost:8787. In a second terminal run `node --test tests/api.test.mjs`. Rebuild the frontend when editing UI code. Tests target a local Worker by default; do not run against production without permission.
 
-Health check: `GET /api/health` (basic API routing only, not storage verification).
+Health check: `GET /api/health` (routing only). `/status` polls `GET /api/status` every minute when visible: a dedicated Durable Object performs isolated synthetic uploads, downloads, expiry enforcement, alarm scheduling, room creation/deletion, chat, and authorized attachment checks, cached for five minutes. No fabricated uptime, live provider quota or end-to-end availability guarantees.
+
+## Updating an existing deployment
+
+Run `git pull --ff-only`, `npm ci`, `npm run build`, then `npx wrangler@4 deploy` from the repository. Existing Durable Object migrations and namespace are unchanged. You can also connect the repository under Workers Builds in Cloudflare to deploy main automatically.
 
 ## Free-tier constraints
 

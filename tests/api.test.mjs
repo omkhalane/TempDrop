@@ -7,6 +7,7 @@ const auth=(token)=>({Authorization:"Bearer "+token});
 const body=async(res,status)=>{assert.equal(res.status,status,await res.clone().text());return res.json();};
 test("health, password protected multi-file transfer, download and invalid code",async()=>{
   await body(await request("/api/health"),200);
+  const status=await body(await request("/api/status"),200);assert.equal(status.ok,true);assert.equal(status.checks.storageWrite,true);for(const key of ["upload","download","expiry","room","chat","attachment","alarm"])assert.equal(status.checks[key],true,key);assert.equal(status.limits.transferBytes,8388608);
   const upload=form({password:"example secret",expiration:"300"});
   upload.append("file",new Blob(["hello"]), "a.txt");upload.append("file",new Blob(["world"]), "b.txt");
   const {code}=await body(await request("/api/upload",{method:"POST",body:upload}),201);
@@ -39,12 +40,15 @@ test("room access, two users, replies, read receipts, files and destruction",asy
   const attachment=form({});attachment.append("file",new Blob(["attachment"]),"note.txt");
   const file=await body(await request("/api/upload",{method:"POST",headers:{...auth(a),"X-Room-Code":code},body:attachment}),201);
   await body(await post("/message",a,{type:"file",content:JSON.stringify({code:file.code})}),201);
-  const download=await request("/api/download/"+file.code);assert.equal(await download.text(),"attachment");
+  await body(await request("/api/download/"+file.code),401);
+  const download=await request("/api/download/"+file.code,{headers:auth(b)});assert.equal(await download.text(),"attachment");
   const voice=form({});voice.append("file",new Blob(["voice"],{type:"audio/webm"}),"voice.webm");
   const audio=await body(await request("/api/upload",{method:"POST",headers:{...auth(a),"X-Room-Code":code},body:voice}),201);
   await body(await post("/message",a,{type:"voice",content:audio.code}),201);
-  const audioResponse=await request("/api/download/"+audio.code+"?inline=1");assert.equal(audioResponse.headers.get("content-type"),"audio/webm");
+  const audioResponse=await request("/api/download/"+audio.code+"?inline=1",{headers:auth(b)});assert.equal(audioResponse.headers.get("content-type"),"audio/webm");
   await body(await request(path,{method:"DELETE",headers:auth(a)}),403);
   await body(await request(path,{method:"DELETE",headers:auth(adminToken)}),200);
   await body(await request(path),404);await body(await request("/api/download/"+file.code),404);
 });
+
+test("invalid uploads and room passwords are rejected",async()=>{const invalid=form({password:"short"});await body(await request("/api/room",{method:"POST",body:invalid}),400);const missing=form({expiration:"300"});await body(await request("/api/upload",{method:"POST",body:missing}),413);});
