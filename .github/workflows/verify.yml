@@ -66,6 +66,15 @@ jobs:
             sleep 2
           done
           SECURITY_TEST_URL=http://127.0.0.1:8794 node --test tests/security.test.mjs
+          kill "$pid" 2>/dev/null || true
+          npx --yes wrangler@4 dev --config tests/fixtures/wrangler.jsonc --port 8795 > /tmp/zerodrop-runtime.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; cat /tmp/zerodrop-runtime.log' EXIT
+          for i in {1..60}; do
+            if curl --fail --silent http://127.0.0.1:8795/ > /tmp/zerodrop-runtime.json; then break; fi
+            sleep 2
+          done
+          jq -e '.ok == true and .calls == 7' /tmp/zerodrop-runtime.json
   browser:
     runs-on: ubuntu-latest
     timeout-minutes: 15

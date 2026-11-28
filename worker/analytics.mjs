@@ -21,7 +21,8 @@ export function metricQuery(key,range,accountTag){const object=key.startsWith("o
  return {node,query,variables:{accountTag,start:object?start.slice(0,10):start,end:object?range.end.slice(0,10):range.end}};
 }
 async function metric(env,key,range,fetcher){const {node,query,variables}=metricQuery(key,range,env.CLOUDFLARE_ACCOUNT_ID.trim());
- try{const response=await fetcher("https://api.cloudflare.com/client/v4/graphql",{method:"POST",headers:{Authorization:"Bearer "+env.CLOUDFLARE_ANALYTICS_TOKEN.trim(),Accept:"application/json","Content-Type":"application/json"},body:JSON.stringify({query,variables}),signal:AbortSignal.timeout(5000),redirect:"error"});
+ try{const response=await fetcher("https://api.cloudflare.com/client/v4/graphql",{method:"POST",headers:{Authorization:"Bearer "+env.CLOUDFLARE_ANALYTICS_TOKEN.trim(),Accept:"application/json","Content-Type":"application/json"},body:JSON.stringify({query,variables}),signal:AbortSignal.timeout(5000),redirect:"manual"});
+ if(response.status>=300&&response.status<400)return {value:null,diagnostic:"unexpected_redirect"};
  let data;try{data=await response.json();}catch{return {value:null,diagnostic:response.ok?"invalid_response":classifyProviderError(response.status)};}
  const errors=Array.isArray(data?.errors)?data.errors:[];
  if(!response.ok||errors.length)return {value:null,diagnostic:classifyProviderError(response.status,errors.map(e=>e?.message))};
@@ -43,6 +44,6 @@ export async function readProviderUsage(env,fetcher=fetch,now=Date.now()){
 }
 export class ProviderCache{
  constructor(storage,env){this.storage=storage;this.env=env;}
- async get(){const state=analyticsState(this.env);if(state!=="enabled")return {state};const now=Date.now(),cached=await this.storage.get("provider-usage-v2");if(cached&&now>=cached.checkedAt&&now-cached.checkedAt<(cached.state==="available"?600000:120000)&&cached.day===utcRange(now).day.slice(0,10))return cached;
- if(!this.pending)this.pending=(async()=>{const value=await readProviderUsage(this.env);await this.storage.put("provider-usage-v2",value);return value;})().finally(()=>{this.pending=null;});return this.pending;}
+ async get(){const state=analyticsState(this.env);if(state!=="enabled")return {state};const now=Date.now(),cached=await this.storage.get("provider-usage-v3");if(cached&&now>=cached.checkedAt&&now-cached.checkedAt<(cached.state==="available"?600000:120000)&&cached.day===utcRange(now).day.slice(0,10))return cached;
+ if(!this.pending)this.pending=(async()=>{const value=await readProviderUsage(this.env);await this.storage.put("provider-usage-v3",value);return value;})().finally(()=>{this.pending=null;});return this.pending;}
 }
