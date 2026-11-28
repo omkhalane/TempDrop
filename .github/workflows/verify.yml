@@ -26,7 +26,7 @@ jobs:
         run: find worker cli scripts sdk -name "*.mjs" -print0 | xargs -0 -n 1 node --check
       - name: Record production dependency audit
         run: npm audit --omit=dev --json > npm-audit.json || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dependency-audit
           path: npm-audit.json
@@ -142,7 +142,7 @@ jobs:
           TEST_URL=http://127.0.0.1:8792 node tests/stream-resume-browser.mjs
           TEST_URL=http://127.0.0.1:8792 node tests/call-browser.mjs
           TEST_URL=http://127.0.0.1:8792 node tests/productivity-browser.mjs
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: browser-failure
