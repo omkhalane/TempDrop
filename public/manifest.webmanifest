@@ -1,1 +1,29 @@
-{"name":"TempDrop — Temporary sharing","short_name":"TempDrop","start_url":"/","scope":"/","display":"standalone","background_color":"#0b1015","theme_color":"#0b1015","icons":[{"src":"/logo.svg","sizes":"any","type":"image/svg+xml","purpose":"any"}]}
+{
+  "name": "ZeroDrop — Temporary sharing",
+  "short_name": "ZeroDrop",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#05070a",
+  "theme_color": "#05070a",
+  "icons": [
+    {
+      "src": "/logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/brand/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/brand/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

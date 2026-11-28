@@ -1,4 +1,12 @@
-# TempDrop
+# ZeroDrop
+
+**Share instantly. Built to expire.**
+
+![ZeroDrop brand](public/brand/og.svg)
+
+[Brand guide](BRAND.md) · [Live workspace](https://tempdrop.om-khalane-dev.workers.dev/workspace)
+
+The existing TempDrop deployment hostname and internal identifiers are retained for compatibility.
 
 Temporary file and text sharing and collaborative rooms, without an always-on server.
 
