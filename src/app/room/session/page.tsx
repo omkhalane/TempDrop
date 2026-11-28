@@ -30,6 +30,7 @@ export default function RoomWorkspace() {
 
   // Chat State
   const [chatMessage, setChatMessage] = useState("");
+  const [messageTtl,setMessageTtl]=useState("0"),[showEmoji,setShowEmoji]=useState(false),[fileQuery,setFileQuery]=useState(""),[roomSound,setRoomSound]=useState(false);const soundContext=useRef<AudioContext|null>(null),seenMessages=useRef<Set<string>|null>(null);
   const [editing,setEditing]=useState<string|null>(null);
   const [mobileFiles,setMobileFiles]=useState(false);
   const [showMembers,setShowMembers]=useState(false),[search,setSearch]=useState(""),[showInvite,setShowInvite]=useState(false);
@@ -111,13 +112,16 @@ export default function RoomWorkspace() {
     if (recorder) { recorder.onstop = null; if (recorder.state !== "inactive") recorder.stop(); recorder.stream.getTracks().forEach(t => t.stop()); }
   }, []);
 
+  useEffect(()=>()=>{void soundContext.current?.close().catch(()=>{});},[]);
+  useEffect(()=>{if(!room?.messages||needsJoin)return;const messages=room.messages as {id:string;sender:string;deleted?:boolean;type:string}[];const seen=seenMessages.current;seenMessages.current=new Set(messages.map(m=>m.id));if(!seen||!roomSound||document.visibilityState!=="visible"||!messages.some(m=>!seen.has(m.id)&&m.sender!==username&&!m.deleted&&m.type!=="system"))return;const ctx=soundContext.current;if(ctx?.state==="running"){const o=ctx.createOscillator(),g=ctx.createGain();o.frequency.value=540;g.gain.setValueAtTime(.025,ctx.currentTime);g.gain.exponentialRampToValueAtTime(.001,ctx.currentTime+.14);o.connect(g);g.connect(ctx.destination);o.start();o.stop(ctx.currentTime+.15);}},[room,needsJoin,roomSound,username]);
   // Mark as read when new messages appear
   useEffect(() => {
-    if (room && !needsJoin && userToken) {
+    if (room && !needsJoin && userToken && document.visibilityState==="visible") {
       const unread = room.messages?.filter((m: any) => m.sender !== username && (!m.seenBy || !m.seenBy.includes(username)));
       if (unread?.length > 0) {
         if (markReadTimeoutRef.current) clearTimeout(markReadTimeoutRef.current);
         markReadTimeoutRef.current = setTimeout(() => {
+          if(document.visibilityState!=="visible")return;
           fetch(`${apiUrl}/api/room/${code}/read`, {
             method: "POST",
             headers: { "Authorization": `Bearer ${userToken}` }
@@ -125,7 +129,9 @@ export default function RoomWorkspace() {
         }, 1000); // Wait 1s before marking read to avoid spamming
       }
     }
+    return ()=>{if(markReadTimeoutRef.current)clearTimeout(markReadTimeoutRef.current);};
   }, [room, needsJoin, userToken, code, apiUrl, username, fetchRoom]);
+  useEffect(()=>{const visible=()=>{if(document.visibilityState==="visible"&&code&&userToken)void fetchRoom(true);};document.addEventListener("visibilitychange",visible);return()=>document.removeEventListener("visibilitychange",visible);},[code,userToken,fetchRoom]);
 
   const handleJoin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -185,6 +191,7 @@ export default function RoomWorkspace() {
       const formData = new FormData();
       formData.append("type", "text");
       formData.append("content", chatMessage);
+      if(!editing)formData.append("ttl",messageTtl);
       if (replyTo) formData.append("replyTo", replyTo.id);
       
       const response = await fetch(`${apiUrl}/api/room/${code}/message${editing?"/"+editing:""}`, {
@@ -376,8 +383,8 @@ export default function RoomWorkspace() {
           <div className="flex items-center gap-2 text-xs font-bold text-foreground/70">
             <Users size={16} /> {room?.users?.length} MEMBERS
           </div>
-          <button className="min-h-11 px-2 text-xs text-brand lg:hidden" aria-expanded={mobileFiles} onClick={()=>setMobileFiles(v=>!v)}>{mobileFiles?"Show chat":"Show files"}</button>
-          <button className="min-h-11 px-2 text-brand text-xs" aria-expanded={showMembers} onClick={()=>setShowMembers(v=>!v)}>Members</button><button className="min-h-11 px-2 text-brand text-xs" aria-expanded={showInvite} onClick={()=>setShowInvite(v=>!v)}>Invite QR</button><button className="min-h-11 px-2 text-foreground text-xs" onClick={()=>{if(confirm("Leave this room?"))void roomAction("leave",{});}}>Leave room</button>
+          <span className="text-xs text-foreground/70" role="status">{room.messages?.filter((m:any)=>!m.deleted&&m.sender!==username&&!m.seenBy?.includes(username)).length||0} unread</span><button className="min-h-11 px-2 text-xs text-brand lg:hidden" aria-expanded={mobileFiles} onClick={()=>setMobileFiles(v=>!v)}>{mobileFiles?"Show chat":"Show files"}</button>
+          <button className="min-h-11 px-2 text-brand text-xs" aria-pressed={roomSound} onClick={async()=>{if(roomSound){setRoomSound(false);return;}try{soundContext.current??=new AudioContext();await soundContext.current.resume();setRoomSound(true);}catch{setError("Notification sound unavailable.");}}}>{roomSound?"Mute chat alerts":"Enable chat alerts"}</button><button className="min-h-11 px-2 text-brand text-xs" aria-expanded={showMembers} onClick={()=>setShowMembers(v=>!v)}>Members</button><button className="min-h-11 px-2 text-brand text-xs" aria-expanded={showInvite} onClick={()=>setShowInvite(v=>!v)}>Invite QR</button><button className="min-h-11 px-2 text-foreground text-xs" onClick={()=>{if(confirm("Leave this room?"))void roomAction("leave",{});}}>Leave room</button>
           {isAdmin && (
             <button onClick={destroyRoom} className="px-5 py-2 bg-red-500/10 border border-red-500/50 hover:bg-red-500 hover:text-white text-red-500 transition-all text-xs font-bold tracking-wider rounded-lg flex items-center gap-2 uppercase">
               <Trash2 size={14} /> Destruct
@@ -439,7 +446,7 @@ export default function RoomWorkspace() {
                           )}
 
                           {msg.deleted?<p>Message deleted</p>:msg.type === 'text' && <SafeRichText value={String(msg.content)}/>}
-                          {msg.editedAt&&!msg.deleted&&<small className="text-xs">Edited</small>}
+                          {msg.editedAt&&!msg.deleted&&<small className="text-xs">Edited</small>}{msg.expiresAt&&!msg.deleted&&<small className="text-xs">Expires {new Date(msg.expiresAt).toLocaleTimeString()}</small>}
                           {msg.createdAt&&<small className="text-xs text-foreground/70">{new Date(msg.createdAt).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}</small>}
                           {msg.type === 'voice' && !isDeleted && (
                             <div className="flex items-center gap-2">
@@ -454,7 +461,7 @@ export default function RoomWorkspace() {
                             </div>
                           )}
                           
-                          {!isDeleted&&<div className="flex flex-wrap gap-1 mt-2"><button className="text-xs px-1" aria-label="Toggle thumbs up reaction" aria-pressed={!!msg.reactions?.["👍"]?.includes(username)} onClick={()=>roomAction("reaction/"+msg.id,{emoji:"👍"})}>👍 {msg.reactions?.["👍"]?.length||0}</button><button className="text-xs px-1" aria-label="Toggle heart reaction" aria-pressed={!!msg.reactions?.["❤️"]?.includes(username)} onClick={()=>roomAction("reaction/"+msg.id,{emoji:"❤️"})}>❤️ {msg.reactions?.["❤️"]?.length||0}</button>{isAdmin&&msg.type==="text"&&<button className="text-xs px-1 underline" onClick={()=>roomAction("admin",{operation:"pin",value:msg.id},true)}>Pin</button>}</div>}
+                          {!isDeleted&&<div className="flex flex-wrap gap-1 mt-2">{[["👍","thumbs up"],["❤️","heart"],["😂","laugh"],["🎉","celebrate"],["😮","surprise"],["✅","check"]].map(([emoji,label])=><button key={emoji} type="button" className="text-xs min-h-9 px-1" aria-label={"Toggle "+label+" reaction"} aria-pressed={!!msg.reactions?.[emoji]?.includes(username)} onClick={()=>void roomAction("reaction/"+msg.id,{emoji})}>{emoji} {msg.reactions?.[emoji]?.length||0}</button>)}{isAdmin&&msg.type==="text"&&<button className="text-xs px-1 underline" onClick={()=>roomAction("admin",{operation:"pin",value:msg.id},true)}>Pin</button>}</div>}
                           {/* Read Receipts */}
                           {isMe && !isDeleted && (
                             <div className="absolute bottom-1 right-2 flex items-center justify-end w-full translate-y-[120%]">
@@ -500,7 +507,7 @@ export default function RoomWorkspace() {
               </div>
             )}
 
-            <form onSubmit={handleSendMessage} className="flex gap-2">
+            <div className="flex flex-wrap gap-2 mb-2 items-center"><label className="text-xs" htmlFor="room-message-ttl">Message visibility</label><select id="room-message-ttl" className="border border-border rounded text-xs p-2" value={messageTtl} disabled={!!editing} onChange={e=>setMessageTtl(e.target.value)}><option value="0">Until room expiry</option><option value="60">1 minute</option><option value="300">5 minutes</option><option value="900">15 minutes</option></select><button type="button" aria-expanded={showEmoji} className="td-secondary" onClick={()=>setShowEmoji(v=>!v)}>Emoji</button></div>{showEmoji&&<div aria-label="Emoji picker" className="flex flex-wrap gap-1 mb-2">{["😀","😂","❤️","👍","🎉","😮","✅","🙏","🔥","👋","💡","🎯","🤔","😢","🚀","💻","📎","☕"].map(emoji=><button type="button" className="min-h-9 min-w-9 border border-border rounded" key={emoji} aria-label={"Insert "+emoji} disabled={chatMessage.length+emoji.length>2000} onClick={()=>setChatMessage(v=>v.length+emoji.length<=2000?v+emoji:v)}>{emoji}</button>)}</div>}{!editing&&chatMessage.match(/(?:^|\s)@[\w.-]*$/)&&<div className="flex flex-wrap gap-1" aria-label="Mention suggestions">{room.users.filter((u:any)=>u.username!==username&&u.username.toLowerCase().startsWith(chatMessage.split("@").at(-1)?.toLowerCase()||"")).slice(0,6).map((u:any)=><button type="button" className="td-secondary" key={u.username} onClick={()=>setChatMessage(v=>(v.replace(/@[^\s]*$/,"@"+u.username+" ")).slice(0,2000))}>@{u.username}</button>)}</div>}<form onSubmit={handleSendMessage} className="flex gap-2">
               <label title="Attach file" className="relative cursor-pointer p-3 bg-brand/10 text-brand rounded focus-within:ring-2 focus-within:ring-brand"><Upload size={20} aria-hidden/><input aria-label="Attach file" disabled={uploading} type="file" className="absolute inset-0 w-full opacity-0 cursor-pointer" onChange={handleFileUpload}/></label>
               <textarea aria-label="Message" rows={1} onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();void handleSendMessage();}}} placeholder="Write a message…" maxLength={2000} value={chatMessage} onChange={handleTyping} className="flex-1 min-w-0 px-4 py-3 rounded bg-background border border-border focus:border-brand outline-none placeholder:text-foreground/60 text-sm" />
               {isRecording ? (
@@ -523,9 +530,9 @@ export default function RoomWorkspace() {
             </label>
           </div>
           <div className="px-4 py-2 text-xs text-foreground/50">{room.usage?.attachments ?? 0}/20 attachments · {((room.usage?.bytes ?? 0)/1048576).toFixed(2)}/16 MiB</div>
-          <div className="flex-1 overflow-y-auto p-4 space-y-2">
+          <label className="px-4 text-xs" htmlFor="room-file-search">Filter attachments</label><input id="room-file-search" className="mx-4 mb-2 p-2 border border-border rounded text-sm" value={fileQuery} onChange={e=>setFileQuery(e.target.value)} placeholder="Find a file"/><div className="flex-1 overflow-y-auto p-4 space-y-2">
              {room?.files?.length === 0 && <p className="text-xs text-foreground/70 text-center mt-10 uppercase">No shared files yet</p>}
-             {room?.files?.map((f: any, i: number) => (
+             {room?.files?.filter((f:any)=>String(f.name||"").toLowerCase().includes(fileQuery.trim().toLowerCase())).map((f: any, i: number) => (
                <div key={i} className="flex flex-col p-3 bg-background border border-border rounded-lg gap-2 group hover:border-brand/50 transition-colors">
                  <div className="truncate text-xs flex items-center gap-2">
                    <ImageIcon size={14} className="text-brand shrink-0"/> 

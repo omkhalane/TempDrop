@@ -1,5 +1,6 @@
 import {verificationState,validGrant,grantCookie,grantHeader,issueGrant,verifyChallenge,readChallenge} from "./security.mjs";
-import {analyticsState,ProviderCache} from "./analytics.mjs";
+import {analyticsState,ProviderCache,ResourceCache} from "./analytics.mjs";
+import {operatorAuthorized,runMaintenance,consumeMaintenance,integrationStatus,maintenanceHistory} from "./maintenance.mjs";
 import {StorageBudget,ProbeHistory} from "./operations.mjs";
 import {QuotaLedger,operationCost,quotaCookie,cookieHeader,quotaHeaders} from "./quota.mjs";
 const MAX_BYTES = 8 * 1024 * 1024;
@@ -49,7 +50,8 @@ async function boundedForm(req) {
 }
 const asFiles = form => form.getAll("file").filter(f=>f instanceof File);
 export default {
-  async scheduled(_event,env){if(env.TEMPDROP_PAUSED==="true")return;const res=await env.DROPS.get(env.DROPS.idFromName("tempdrop-status-v1")).fetch("https://internal.invalid/probe");await res.arrayBuffer();},
+  async scheduled(_event,env){await runMaintenance(env);},
+  async queue(batch,env){await consumeMaintenance(batch,env);},
   async fetch(req, env) {
     const url = new URL(req.url), path = url.pathname.split("/").filter(Boolean);
     if (url.pathname === "/receive" || url.pathname === "/receive/") return Response.redirect(new URL("/?"+url.searchParams,url),302);
@@ -58,9 +60,10 @@ export default {
     if (path[0] !== "api") return env.ASSETS.fetch(req);
     if (req.headers.has("origin") && req.headers.get("origin") !== url.origin) return fail("Cross-origin request blocked",403);
     if (path[1] === "health" && req.method === "GET") return json({ok:true,storage:"durable-objects",maxBytes:MAX_BYTES});
+    if(path[1]==="operator"&&path.length===2){if(req.method!=="GET")return fail("Method not allowed",405);try{if(!(await env.API_LIMIT.limit({key:"operator:"+(req.headers.get("CF-Connecting-IP")||"local")})).success)return fail("Too many requests",429);if(!await operatorAuthorized(req,env))return fail("Operator access unavailable",403);const r=await env.DROPS.get(env.DROPS.idFromName("zerodrop-storage-v1")).fetch("https://internal.invalid/storage-budget");return json({maintenance:env.TEMPDROP_PAUSED==="true",integrations:integrationStatus(env),storage:r.ok?await r.json():null,history:await maintenanceHistory(env)});}catch{return fail("Operator data unavailable",503);}}
     try {
       const ip = req.headers.get("CF-Connecting-IP") || "local";
-      const viewing=req.method==="GET"&&path.length===2&&["status","quota","security","provider","operations"].includes(path[1]);
+      const viewing=req.method==="GET"&&path.length===2&&["status","quota","security","provider","operations","resources"].includes(path[1]);
       const requestWrite=req.method==="POST"&&path[1]==="request"&&(path.length===2||path[3]==="submit");
       const creating=req.method==="POST"&&(path[1]==="upload"||(path[1]==="room"&&path.length===2)||(path[1]==="direct"&&path.length===2)||requestWrite);
       const verifying=req.method==="POST"&&path.length===2&&path[1]==="security";
@@ -76,7 +79,8 @@ export default {
       if(viewing&&path[1]==="quota")return finish(json({quota:view,maintenance}));
       if(viewing&&path[1]==="security")return finish(json({state:security,verified,siteKey:security==="enabled"?env.TURNSTILE_SITE_KEY:null}));
       if(viewing&&path[1]==="operations"){try{const [storage,history]=await Promise.all([env.DROPS.get(env.DROPS.idFromName("zerodrop-storage-v1")).fetch("https://internal.invalid/storage-budget"),env.DROPS.get(env.DROPS.idFromName("tempdrop-status-v1")).fetch("https://internal.invalid/probe-history")]);return finish(json({storage:storage.ok?await storage.json():null,history:history.ok?await history.json():null}));}catch{return finish(json({storage:null,history:null},503));}}
-      if(viewing&&path[1]==="provider"){
+      if(viewing&&path[1]==="resources"){if(analyticsState(env)!=="enabled")return finish(json({state:analyticsState(env)}));try{const res=await env.DROPS.get(env.DROPS.idFromName("tempdrop-provider-v1")).fetch("https://internal.invalid/provider-resources");return finish(json(await res.json(),res.status));}catch{return finish(json({state:"unavailable"},503));}}
+       if(viewing&&path[1]==="provider"){
         const state=analyticsState(env);if(state!=="enabled")return finish(json({state}));
         try{const res=await env.DROPS.get(env.DROPS.idFromName("tempdrop-provider-v1")).fetch(new Request(new URL("/provider-usage",url)));return finish(json(await res.json(),res.status));}catch{return finish(json({state:"unavailable"},503));}
       }
@@ -135,14 +139,16 @@ export class Drop {
   }
   load() { const row=this.sql.exec("SELECT data FROM state WHERE id=1").toArray()[0]; return row?JSON.parse(row.data):null; }
   save(s) { this.sql.exec("INSERT OR REPLACE INTO state VALUES(1,?)",JSON.stringify(s)); }
-  clear() { this.ctx.storage.transactionSync(()=>{this.sql.exec("DELETE FROM chunks");this.sql.exec("DELETE FROM state");}); }
-  async alarm() { const s=this.load(); if(s && s.expiresAt>Date.now()) await this.ctx.storage.setAlarm(s.expiresAt); else {this.clear();this.notifyRoom();} }
+  clear(kind="removed") {const state=this.load(),hasFiles=!!(state?.files?.length||state?.attachments?.length);this.ctx.storage.transactionSync(()=>{this.sql.exec("DELETE FROM chunks");this.sql.exec("DELETE FROM state");});if(hasFiles&&this.ctx.id.toString()!==this.env.DROPS.idFromName("tempdrop-status-v1").toString()){try{this.ctx.waitUntil(this.env.DROPS.get(this.env.DROPS.idFromName("zerodrop-storage-v1")).fetch("https://internal.invalid/storage-cleanup",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({objectId:this.ctx.id.toString(),kind})}).then(r=>r.arrayBuffer()).catch(()=>{}));}catch{}} }
+  nextExpiry(s){return s.kind==="room"?s.messages.reduce((at,m)=>m.expiresAt&&m.expiresAt<at?m.expiresAt:at,s.expiresAt):s.expiresAt;}
+  pruneRoomMessages(s,now=Date.now()){if(s.kind!=="room")return false;const previous=s.messages.length;s.messages=s.messages.filter(m=>!m.expiresAt||m.expiresAt>now);if(s.pinned&&!s.messages.some(m=>m.id===s.pinned))s.pinned=null;if(s.messages.length===previous)return false;this.save(s);return true;}
+  async alarm() { const s=this.load(),now=Date.now();if(s&&s.expiresAt>now){const changed=this.pruneRoomMessages(s,now);if(changed)this.notifyRoom();await this.ctx.storage.setAlarm(this.nextExpiry(s));}else{this.clear("expired");this.notifyRoom();} }
   notifyRoom(){const s=this.load();for(const ws of this.ctx.getWebSockets()){const t=ws.deserializeAttachment()?.token;if(!s||s.kind!=="room"||s.expiresAt<=Date.now()||!s.users.some(u=>u.token===t)){try{ws.close(1008,"Membership ended");}catch{}continue;}try{ws.send(JSON.stringify({type:"changed"}));}catch{}}}
   webSocketMessage(ws){ws.close(1008,"Use authenticated HTTP for room operations");}
   webSocketClose(ws){try{ws.close(1000,"Closed");}catch{}this.notifyRoom();}
   webSocketError(ws){try{ws.close(1011,"Connection error");}catch{}this.notifyRoom();}
   async fetch(req) {
-    try { const internalPath=new URL(req.url).pathname;if(internalPath==="/storage-budget"){this.storageBudget??=new StorageBudget(this.ctx,this.env);return await this.storageBudget.handle(req);}if(internalPath==="/probe-history"&&req.method==="GET"){this.history??=new ProbeHistory(this.sql);return json(this.history.view());} if(new URL(req.url).pathname==="/provider-usage"&&req.method==="GET"){this.provider??=new ProviderCache(this.ctx.storage,this.env);return json(await this.provider.get());} if(new URL(req.url).pathname==="/quota"&&req.method==="POST"){this.quota??=new QuotaLedger(this.ctx,this.env);return await this.quota.handle(req);} const response=await this.handle(req);const path=new URL(req.url).pathname;if(response.ok&&req.method!=="GET"&&(path.startsWith("/room")||path==="/attachment"))this.notifyRoom();return response; } catch(e) {
+    try { const internalPath=new URL(req.url).pathname;if(internalPath==="/storage-sample"&&req.method==="GET"){const s=this.load(),payload=Number(this.sql.exec("SELECT COALESCE(SUM(length(data)),0) AS bytes FROM chunks").toArray()[0].bytes),size=this.sql.databaseSize;return json({payload,physical:Number.isSafeInteger(size)&&size>=0?size:null,expired:!!s&&s.expiresAt<=Date.now()});}if(internalPath==="/storage-cleanup"&&req.method==="POST"){this.storageBudget??=new StorageBudget(this.ctx,this.env);return this.storageBudget.recordCleanup(req);}if(internalPath==="/storage-reconcile"&&req.method==="POST"){this.storageBudget??=new StorageBudget(this.ctx,this.env);const {bucket}=await req.json();return json(await this.storageBudget.reconcile(bucket));}if(internalPath==="/provider-resources"&&req.method==="GET"){this.resources??=new ResourceCache(this.ctx.storage,this.env);return json(await this.resources.get());}if(internalPath==="/storage-budget"){this.storageBudget??=new StorageBudget(this.ctx,this.env);return await this.storageBudget.handle(req);}if(internalPath==="/probe-history"&&req.method==="GET"){this.history??=new ProbeHistory(this.sql);return json(this.history.view());} if(new URL(req.url).pathname==="/provider-usage"&&req.method==="GET"){this.provider??=new ProviderCache(this.ctx.storage,this.env);return json(await this.provider.get());} if(new URL(req.url).pathname==="/quota"&&req.method==="POST"){this.quota??=new QuotaLedger(this.ctx,this.env);return await this.quota.handle(req);} const response=await this.handle(req);const path=new URL(req.url).pathname;if(response.ok&&req.method!=="GET"&&(path.startsWith("/room")||path==="/attachment"))this.notifyRoom();return response; } catch(e) {
       if (e instanceof Error && /Upload exceeds|Missing form body/.test(e.message)) return fail(e.message,413);
       if(e instanceof SyntaxError || e instanceof TypeError || (e instanceof Error && /Invalid encryption metadata/.test(e.message)))return fail("Invalid request or encryption metadata",400);
       return fail("Request could not be completed",500);
@@ -161,7 +167,7 @@ export class Drop {
     }
     return entries;
   }
-  async reserveStorage(entries){if(!entries.length||this.ctx.id.toString()===this.env.DROPS.idFromName("tempdrop-status-v1").toString())return null;try{const r=await this.env.DROPS.get(this.env.DROPS.idFromName("zerodrop-storage-v1")).fetch("https://internal.invalid/storage-budget",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:random(),bytes:entries.reduce((n,e)=>n+e.size,0)})});if(r.status===429)return fail("Temporary upload storage budget reached. Try again later or use Direct Drop.",429,{scope:"storage"});if(!r.ok)return fail("Storage budget unavailable",503);return null;}catch{return fail("Storage budget unavailable",503);}}
+  async reserveStorage(entries){if(!entries.length||this.ctx.id.toString()===this.env.DROPS.idFromName("tempdrop-status-v1").toString())return null;try{const r=await this.env.DROPS.get(this.env.DROPS.idFromName("zerodrop-storage-v1")).fetch("https://internal.invalid/storage-budget",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:random(),objectId:this.ctx.id.toString(),bytes:entries.reduce((n,e)=>n+e.size,0)})});if(r.status===429)return fail("Temporary upload storage budget reached. Try again later or use Direct Drop.",429,{scope:"storage"});if(!r.ok)return fail("Storage budget unavailable",503);return null;}catch{return fail("Storage budget unavailable",503);}}
   storeFiles(entries) {
     return entries.map(({data,...f})=>{
       for(let i=0,p=0;i<data.byteLength;i+=262144,p++) this.sql.exec("INSERT INTO chunks VALUES(?,?,?)",f.id,p,data.slice(i,i+262144));
@@ -241,7 +247,7 @@ export class Drop {
       return json(result,result.ok?200:503);
     }
     let s=this.load();
-    if(s && s.expiresAt<=Date.now()){this.clear();s=null;}
+    if(s && s.expiresAt<=Date.now()){this.clear("expired");s=null;}
     if(action==="create-request"&&method==="POST"){
       if(s)return fail("Code collision",409);
       const f=await boundedForm(req),title=str(f,"title").trim(),description=str(f,"description").trim(),duration=Number(str(f,"expiration")||3600);
@@ -338,7 +344,7 @@ export class Drop {
     if(action==="transfer-info"&&method==="GET"){
       if(s.kind!=="transfer")return fail("Not found",404);
       if(!s.adminToken||token(req)!==s.adminToken)return fail("Sender authorization required",403);
-      return json({expiresAt:s.expiresAt,createdAt:s.createdAt||null,storedPayloadBytes:Number(this.sql.exec("SELECT COALESCE(SUM(length(data)),0) AS bytes FROM chunks").toArray()[0].bytes),title:s.title||"",sealed:!!s.sealed,encrypted:!!s.encrypted,passwordProtected:!!s.p,canExtend:!!s.createdAt&&s.createdAt+86400000>s.expiresAt,maxDownloads:s.maxDownloads||0,files:s.files.map((f,i)=>({filename:f.filename,size:f.size,downloads:s.downloads?.[i]||0}))});
+      return json({expiresAt:s.expiresAt,createdAt:s.createdAt||null,storedPayloadBytes:Number(this.sql.exec("SELECT COALESCE(SUM(length(data)),0) AS bytes FROM chunks").toArray()[0].bytes),databaseSizeBytes:Number.isSafeInteger(this.sql.databaseSize)?this.sql.databaseSize:null,title:s.title||"",sealed:!!s.sealed,encrypted:!!s.encrypted,passwordProtected:!!s.p,canExtend:!!s.createdAt&&s.createdAt+86400000>s.expiresAt,maxDownloads:s.maxDownloads||0,files:s.files.map((f,i)=>({filename:f.filename,size:f.size,downloads:s.downloads?.[i]||0}))});
     }
     if(action==="update-transfer"&&method==="PATCH"){
       if(s.kind!=="transfer")return fail("Not found",404);
@@ -397,8 +403,7 @@ export class Drop {
     if(s.kind!=="room") return fail("Not found",404);
     const user=()=>s.users.find(u=>u.token===token(req));
     const roomMode=s.roomMode||"ordinary";
-    const pruneMessages=()=>{const previous=s.messages.length;s.messages=s.messages.filter(m=>!m.expiresAt||m.expiresAt>Date.now());if(s.pinned&&!s.messages.some(m=>m.id===s.pinned))s.pinned=null;if(s.messages.length!==previous)this.save(s);};
-    pruneMessages();
+    this.pruneRoomMessages(s);
     if(action==="room"&&parts[1]==="live"&&parts.length===2&&method==="GET"){
       if(req.headers.get("Upgrade")?.toLowerCase()!=="websocket")return fail("WebSocket upgrade required",426);
       const protocols=(req.headers.get("Sec-WebSocket-Protocol")||"").split(",").map(x=>x.trim());const t=protocols.find(x=>/^[A-F0-9]{48}$/.test(x));
@@ -486,7 +491,7 @@ export class Drop {
         if(type==="file"){finalContent=JSON.stringify({code:fileCode,name:f.filename,type:f.type});if(!s.files.some(x=>x.code===fileCode))s.files.push({code:fileCode,name:f.filename});}
       }
       s.messages.push({id:random(),createdAt:Date.now(),type,content:finalContent,sender:me.username,avatar:me.avatar,replyTo:s.messages.some(m=>m.id===replyTo)?replyTo:null,seenBy:[me.username],...(ttl?{expiresAt:Math.min(s.expiresAt,Date.now()+ttl*1000)}:{})});
-      s.messages=s.messages.slice(-100);if(s.pinned&&!s.messages.some(m=>m.id===s.pinned))s.pinned=null;delete s.typingUsers[me.username];this.save(s);return json({ok:true},201);
+      s.messages=s.messages.slice(-100);if(s.pinned&&!s.messages.some(m=>m.id===s.pinned))s.pinned=null;delete s.typingUsers[me.username];this.save(s);if(ttl)await this.ctx.storage.setAlarm(this.nextExpiry(s));return json({ok:true},201);
     }
     if(parts[1]==="reaction"&&parts.length===3&&method==="POST"){
       const form=await boundedForm(req);s=this.load();if(!s||s.expiresAt<=Date.now()||!user())return fail("Room expired or unauthorized",401);

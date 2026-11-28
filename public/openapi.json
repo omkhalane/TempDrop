@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "ZeroDrop Transfer API",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "description": "Public transfer and quota endpoints. Room, request and signaling protocols are not covered by this initial specification. Application quotas and rate limits apply."
   },
   "servers": [
@@ -1306,6 +1306,65 @@
           },
           "503": {
             "description": "Unavailable"
+          }
+        }
+      }
+    },
+    "/api/resources": {
+      "get": {
+        "summary": "Read cached provider resource metrics; unavailable fields are null",
+        "responses": {
+          "200": {
+            "description": "Operational snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authorization unavailable"
+          },
+          "429": {
+            "description": "Rate limited"
+          },
+          "503": {
+            "description": "Service unavailable"
+          }
+        }
+      }
+    },
+    "/api/operator": {
+      "get": {
+        "summary": "Read authenticated operational diagnostics",
+        "security": [
+          {
+            "ManagementToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operational snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authorization unavailable"
+          },
+          "429": {
+            "description": "Rate limited"
+          },
+          "503": {
+            "description": "Service unavailable"
           }
         }
       }

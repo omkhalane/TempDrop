@@ -50,13 +50,44 @@ jobs:
         run: npm ci
       - if: steps.latest.outputs.current == 'true'
         run: npm run build
+      - name: Generate optional free-tier infrastructure configuration
+        if: steps.latest.outputs.current == 'true' && vars.CONFIRM_WORKERS_FREE == 'yes'
+        env:
+          CONFIRM_WORKERS_FREE: ${{ vars.CONFIRM_WORKERS_FREE }}
+          OPERATIONS_KV_ID: ${{ vars.OPERATIONS_KV_ID }}
+          OPERATIONS_D1_ID: ${{ vars.OPERATIONS_D1_ID }}
+          ENABLE_ANALYTICS_ENGINE: ${{ vars.ENABLE_ANALYTICS_ENGINE }}
+          MAINTENANCE_DISPATCH: ${{ vars.MAINTENANCE_DISPATCH }}
+        run: node scripts/infra-config.mjs
+      - name: Capture known-good version for guarded rollback
+        id: baseline
+        if: steps.latest.outputs.current == 'true' && vars.ENABLE_AUTO_ROLLBACK == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --max-time 15 https://tempdrop.om-khalane-dev.workers.dev/api/health | jq -e '.ok == true' >/dev/null
+          version=$(curl --fail --silent --show-error --max-time 15 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/tempdrop/deployments" | jq -er '.result.deployments | sort_by(.created_on) | last | .versions | select(length == 1 and .[0].percentage == 100) | .[0].version_id')
+          [[ "$version" =~ ^[0-9a-fA-F-]{36}$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Publish to Cloudflare Workers
+        id: publish
         if: steps.latest.outputs.current == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx --yes wrangler@4.86.0 deploy
+        shell: bash
+        run: |
+          set -euo pipefail
+          config=wrangler.jsonc
+          if [[ -f wrangler.infrastructure.jsonc ]]; then config=wrangler.infrastructure.jsonc; fi
+          npx --yes wrangler@4.86.0 deploy --config "$config" | tee "$RUNNER_TEMP/zerodrop-deploy.txt"
+          version=$(sed -nE 's/.*Current Version ID: ([a-fA-F0-9-]{36}).*/\1/p' "$RUNNER_TEMP/zerodrop-deploy.txt" | tail -1)
+          if [[ "$version" =~ ^[0-9a-fA-F-]{36}$ ]]; then echo "version=$version" >> "$GITHUB_OUTPUT"; fi
       - name: Verify public production endpoints
+        id: smoke
         if: steps.latest.outputs.current == 'true'
         run: |
           set -euo pipefail
@@ -66,3 +97,27 @@ jobs:
           curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 5 --max-time 20 "$base/api/health" | jq -e '.ok == true'
           curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 5 --max-time 30 "$base/api/status" | jq -e '.ok == true and .checks.upload == true and .checks.download == true and .checks.chat == true'
           echo "Production health and synthetic operation checks passed." >> "$GITHUB_STEP_SUMMARY"
+      - name: Guarded rollback on repeated health failure
+        if: failure() && steps.publish.outcome == 'success' && steps.smoke.outcome == 'failure' && vars.ENABLE_AUTO_ROLLBACK == 'true' && steps.baseline.outputs.version != '' && steps.publish.outputs.version != ''
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          BASELINE: ${{ steps.baseline.outputs.version }}
+          PUBLISHED: ${{ steps.publish.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$BASELINE" =~ ^[0-9a-fA-F-]{36}$ && "$PUBLISHED" =~ ^[0-9a-fA-F-]{36}$ && "$BASELINE" != "$PUBLISHED" ]]
+          # Quota/maintenance or failed synthetic status alone must not trigger rollback.
+          for attempt in 1 2 3; do
+            if curl --fail --silent --show-error --max-time 10 https://tempdrop.om-khalane-dev.workers.dev/api/health | jq -e '.ok == true' >/dev/null; then
+              echo "Basic health recovered; automatic rollback skipped." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 10
+          done
+          active=$(curl --fail --silent --show-error --max-time 15 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/tempdrop/deployments" | jq -er '.result.deployments | sort_by(.created_on) | last | .versions | select(length == 1 and .[0].percentage == 100) | .[0].version_id')
+          [[ "$active" == "$PUBLISHED" ]] || { echo "Active version changed; refusing rollback."; exit 1; }
+          npx --yes wrangler@4.86.0 rollback "$BASELINE" --yes --message "Guarded health-check rollback"
+          curl --fail --silent --show-error --retry 3 --retry-all-errors --max-time 15 https://tempdrop.om-khalane-dev.workers.dev/api/health | jq -e '.ok == true'
+          echo "Rolled back to the previously healthy version; release still failed." >> "$GITHUB_STEP_SUMMARY"

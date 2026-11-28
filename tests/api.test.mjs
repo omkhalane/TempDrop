@@ -59,3 +59,8 @@ test("room access, two users, replies, read receipts, files and destruction",asy
 test("empty uploads are rejected",async()=>{const missing=form({expiration:"300"});await body(await request("/api/upload",{method:"POST",body:missing}),413);});
 
 test("sender can revoke a transfer and guests cannot",async()=>{const f=form({expiration:"300",noteIndex:"1"});f.append("file",new Blob(["revoke me"]),"revoke.txt");f.append("file",new Blob(["note"],{type:"text/plain"}),"message.txt");const {code,adminToken}=await body(await request("/api/upload",{method:"POST",body:f}),201);const meta=await body(await request("/api/metadata/"+code),200);assert.equal(meta.noteIndex,1);assert.equal(meta.files.length,2);await body(await request("/api/transfer/"+code,{method:"DELETE"}),403);await body(await request("/api/transfer/"+code,{method:"DELETE",headers:auth(adminToken)}),200);await body(await request("/api/metadata/"+code),404);});
+
+// Small deterministic malformed-input corpus against the isolated local Worker.
+test("malformed transfer identifiers fail closed",async()=>{
+ for(const code of ["0","invalid","A".repeat(15),"A".repeat(17),"G".repeat(16),"a".repeat(16),"%00","%E2%98%83"]){const r=await request("/api/metadata/"+code);assert.ok(r.status>=400&&r.status<500,"unexpected status "+r.status+" for "+code);assert.equal((await r.text()).includes("adminToken"),false);}
+});
