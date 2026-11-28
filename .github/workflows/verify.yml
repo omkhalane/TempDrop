@@ -92,7 +92,7 @@ jobs:
     steps:
       - name: Report production responses without writing user data
         run: |
-          for route in / /direct /secret /transfers /requests /snippets /manifest.webmanifest /sw.js /about /contact /donate /room /api/health /status /api/status; do
+          for route in / /workspace /media /direct /secret /transfers /requests /snippets /manifest.webmanifest /sw.js /about /contact /donate /room /api/health /status /api/status; do
             echo "=== $route ==="
             curl --max-time 15 --silent --show-error --location --output /tmp/response --write-out '%{http_code}\n' "https://tempdrop.om-khalane-dev.workers.dev$route" || true
             if [[ "$route" == /api/* && -f /tmp/response ]]; then head -c 2000 /tmp/response; echo; fi

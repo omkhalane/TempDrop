@@ -61,6 +61,7 @@ export default function RoomWorkspace() {
           setRoom(null); setError("Room has been destroyed or expired");
           return false;
         }
+        if(res.status===429||res.status===503){const d=await res.json().catch(()=>({}));setError(d.error||"Service unavailable or quota exhausted.");return false;}
         throw new Error("Failed to fetch room");
       }
       const data = await res.json();
@@ -150,7 +151,7 @@ export default function RoomWorkspace() {
     }
   };
 
-  const handleTyping = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleTyping = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     setChatMessage(e.target.value);
     if (!isTyping) {
       setIsTyping(true);
@@ -499,7 +500,7 @@ export default function RoomWorkspace() {
 
             <form onSubmit={handleSendMessage} className="flex gap-2">
               <label title="Attach file" className="relative cursor-pointer p-3 bg-brand/10 text-brand rounded focus-within:ring-2 focus-within:ring-brand"><Upload size={20} aria-hidden/><input aria-label="Attach file" disabled={uploading} type="file" className="absolute inset-0 w-full opacity-0 cursor-pointer" onChange={handleFileUpload}/></label>
-              <input aria-label="Message" type="text" placeholder="Write a message…" maxLength={2000} value={chatMessage} onChange={handleTyping} className="flex-1 min-w-0 px-4 py-3 rounded bg-[#050505] border border-border focus:border-brand outline-none placeholder:text-foreground/60 text-sm" />
+              <textarea aria-label="Message" rows={1} onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();void handleSendMessage();}}} placeholder="Write a message…" maxLength={2000} value={chatMessage} onChange={handleTyping} className="flex-1 min-w-0 px-4 py-3 rounded bg-[#050505] border border-border focus:border-brand outline-none placeholder:text-foreground/60 text-sm" />
               {isRecording ? (
                 <button type="button" aria-label="Stop voice recording" onClick={stopRecording} className="p-3 bg-red-500/20 text-red-500 border border-red-500 rounded animate-pulse"><Square size={20}/></button>
               ) : (
