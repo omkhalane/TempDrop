@@ -9,3 +9,5 @@ Application-level daily/monthly quota enforcement, signed anonymous identity, IP
 Workspace polish: multi-file direct ZIP, live pause/resume and ETA, QR camera scanning where supported, local media conversion, image zoom, mobile workspace navigation, text sizing, multiline composer, emergency maintenance switch. Still pending: disk streaming and cross-connection resumption, real account telemetry, TURN, calls, native apps, advanced device discovery, security dependency remediation, and external/manual testing.
 
 ZeroDrop rebrand: public-facing product identity, shared blue design system, logo, install icons, social preview and brand guide. Infrastructure identifiers retained for continuity.
+
+Private Drop, encrypted file metadata, password rotation, bounded expiry extension, initial transfer SDK/OpenAPI and Firefox/WebKit smoke tests added. Full browser-device interoperability, room E2EE and independent review are still pending.
