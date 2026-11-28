@@ -50,6 +50,15 @@ jobs:
         run: npm ci
       - if: steps.latest.outputs.current == 'true'
         run: npm run build
+      - name: Generate optional free-tier infrastructure configuration
+        if: steps.latest.outputs.current == 'true' && vars.CONFIRM_WORKERS_FREE == 'yes'
+        env:
+          CONFIRM_WORKERS_FREE: ${{ vars.CONFIRM_WORKERS_FREE }}
+          OPERATIONS_KV_ID: ${{ vars.OPERATIONS_KV_ID }}
+          OPERATIONS_D1_ID: ${{ vars.OPERATIONS_D1_ID }}
+          ENABLE_ANALYTICS_ENGINE: ${{ vars.ENABLE_ANALYTICS_ENGINE }}
+          MAINTENANCE_DISPATCH: ${{ vars.MAINTENANCE_DISPATCH }}
+        run: node scripts/infra-config.mjs
       - name: Capture known-good version for guarded rollback
         id: baseline
         if: steps.latest.outputs.current == 'true' && vars.ENABLE_AUTO_ROLLBACK == 'true'
@@ -72,7 +81,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          npx --yes wrangler@4.86.0 deploy | tee "$RUNNER_TEMP/zerodrop-deploy.txt"
+          config=wrangler.jsonc
+          if [[ -f wrangler.infrastructure.jsonc ]]; then config=wrangler.infrastructure.jsonc; fi
+          npx --yes wrangler@4.86.0 deploy --config "$config" | tee "$RUNNER_TEMP/zerodrop-deploy.txt"
           version=$(sed -nE 's/.*Current Version ID: ([a-fA-F0-9-]{36}).*/\1/p' "$RUNNER_TEMP/zerodrop-deploy.txt" | tail -1)
           if [[ "$version" =~ ^[0-9a-fA-F-]{36}$ ]]; then echo "version=$version" >> "$GITHUB_OUTPUT"; fi
       - name: Verify public production endpoints
