@@ -1,4 +1,4 @@
-name: Deploy TempDrop to Cloudflare
+name: Deploy ZeroDrop to Cloudflare
 on:
   workflow_run:
     workflows: ["Build and integration tests"]
