@@ -21,7 +21,7 @@ interface AppState {
 export const useStore = create<AppState>()(
   persist(
     (set) => ({
-      apiUrl: process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8787',
+      apiUrl: '',
       recentTransfers: [],
       addTransfer: (transfer) => set((state) => ({ 
         recentTransfers: [transfer, ...state.recentTransfers.filter(t => t.code !== transfer.code)].slice(0, 10) 
@@ -37,6 +37,8 @@ export const useStore = create<AppState>()(
     }),
     {
       name: 'tempdrop-storage',
+      partialize: (state) => ({ recentTransfers: state.recentTransfers, roomTokens: state.roomTokens, adminTokens: state.adminTokens }),
+      merge: (persisted, current) => ({ ...current, ...(persisted as Partial<AppState>), apiUrl: '' }),
     }
   )
 );
