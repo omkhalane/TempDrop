@@ -8,6 +8,10 @@ A statically exported Next.js UI and a same-origin Cloudflare Worker API run as 
 
 ## Features and limits
 
+- Direct Drop: one-file WebRTC transfers up to 128 MiB, consent, chunk backpressure, SHA-256 verification and speed. Google STUN; no TURN relay. Both peers stay online.
+- Secret Drop: random AES-256-GCM key in URL fragment, separate server access token, optional single retrieval. A trusted client is required; retrieval is consumed when bytes are issued.
+- Sender management: opt-in tab-local history, title, per-file retrieval limit and counters. Room reactions, pins, lock/remove members, search, export and QR invitation.
+
 - Mixed bundles combine documents, images, video, voice, and text/links. Paste copied files, use a mobile camera picker, or record a voice note (up to 60 seconds). Safe raster image, audio, video and plain-text previews are generated locally after download; other files are download-only. Download a whole bundle as a client-generated ZIP.
 - Room message editing and authenticated attachment access; member departure API. Contact and support pages use real GitHub links instead of mock messaging or payment forms.
 

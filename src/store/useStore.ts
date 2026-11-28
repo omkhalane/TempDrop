@@ -15,6 +15,7 @@ interface AppState {
   roomTokens: Record<string, string>; // roomCode -> user session token
   adminTokens: Record<string, string>; // roomCode -> admin token
   addRoomToken: (roomCode: string, token: string) => void;
+  removeRoomToken: (roomCode:string) => void;
   addAdminToken: (roomCode: string, token: string) => void;
 }
 
@@ -31,6 +32,7 @@ export const useStore = create<AppState>()(
       addRoomToken: (roomCode, token) => set((state) => ({
         roomTokens: { ...state.roomTokens, [roomCode]: token }
       })),
+      removeRoomToken: roomCode => set(state=>{const roomTokens={...state.roomTokens};delete roomTokens[roomCode];return {roomTokens};}),
       addAdminToken: (roomCode, token) => set((state) => ({
         adminTokens: { ...state.adminTokens, [roomCode]: token }
       })),

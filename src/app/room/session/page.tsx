@@ -4,6 +4,7 @@ import { useEffect, useState, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { useStore } from "@/store/useStore";
 import { RoomAttachment } from "@/components/RoomAttachment";
+import {QRCodeSVG} from "qrcode.react";
 import { 
   Send, Upload, X, Clock, Users, Mic, Square, Trash2, 
   ImageIcon, FileText, Download, Check, CheckCheck, CornerDownRight, Reply
@@ -13,7 +14,7 @@ export default function RoomWorkspace() {
   const router = useRouter();
   const [code, setCode] = useState("");
   useEffect(() => { setCode((new URLSearchParams(window.location.search).get("code") || "INVALID").toUpperCase()); }, []);
-  const { apiUrl, roomTokens, adminTokens, addRoomToken } = useStore();
+  const { apiUrl, roomTokens, adminTokens, addRoomToken, removeRoomToken } = useStore();
 
   const [room, setRoom] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
@@ -30,6 +31,7 @@ export default function RoomWorkspace() {
   const [chatMessage, setChatMessage] = useState("");
   const [editing,setEditing]=useState<string|null>(null);
   const [mobileFiles,setMobileFiles]=useState(false);
+  const [showMembers,setShowMembers]=useState(false),[search,setSearch]=useState(""),[showInvite,setShowInvite]=useState(false);
   const [uploading,setUploading]=useState(false);
   const sendingRef=useRef(false);
   const [replyTo, setReplyTo] = useState<any | null>(null);
@@ -163,6 +165,7 @@ export default function RoomWorkspace() {
     }, 2000);
   };
 
+  async function roomAction(path:string,fields:Record<string,string>,admin=false){try{const f=new FormData();for(const [k,v] of Object.entries(fields))f.append(k,v);const response=await fetch(apiUrl+"/api/room/"+code+"/"+path,{method:"POST",headers:{Authorization:"Bearer "+(admin?adminTokens[code]:userToken)},body:f});if(!response.ok)throw Error((await response.json()).error||"Action failed");setError(null);if(path==="leave"){removeRoomToken(code);router.push("/room");return;}await fetchRoom(true);}catch(e){setError(e instanceof Error?e.message:"Action failed");}}
   const handleSendMessage = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!chatMessage.trim() || sendingRef.current) return;
@@ -350,7 +353,7 @@ export default function RoomWorkspace() {
   const typingUsers = Object.keys(room.typingUsers || {}).filter(u => u !== username);
 
   return (
-    <div className="min-h-[480px] h-[calc(100dvh-90px)] flex flex-col bg-background font-mono">
+    <div className="min-h-[580px] h-[calc(100dvh-90px)] flex flex-col bg-background font-mono">
       <header className="px-3 md:px-8 py-4 flex flex-wrap gap-2 items-center justify-between border-b border-border bg-background/80 backdrop-blur-md">
         <div className="flex flex-wrap items-center gap-3">
           <div className="font-bold tracking-widest text-lg text-foreground/80">Room: <span className="text-gradient break-all text-xs">{code}</span></div>
@@ -364,6 +367,7 @@ export default function RoomWorkspace() {
             <Users size={16} /> {room?.users?.length} MEMBERS
           </div>
           <button className="min-h-11 px-2 text-xs text-brand lg:hidden" aria-expanded={mobileFiles} onClick={()=>setMobileFiles(v=>!v)}>{mobileFiles?"Show chat":"Show files"}</button>
+          <button className="min-h-11 px-2 text-brand text-xs" aria-expanded={showMembers} onClick={()=>setShowMembers(v=>!v)}>Members</button><button className="min-h-11 px-2 text-brand text-xs" aria-expanded={showInvite} onClick={()=>setShowInvite(v=>!v)}>Invite QR</button><button className="min-h-11 px-2 text-foreground text-xs" onClick={()=>{if(confirm("Leave this room?"))void roomAction("leave",{});}}>Leave room</button>
           {isAdmin && (
             <button onClick={destroyRoom} className="px-5 py-2 bg-red-500/10 border border-red-500/50 hover:bg-red-500 hover:text-white text-red-500 transition-all text-xs font-bold tracking-wider rounded-lg flex items-center gap-2 uppercase">
               <Trash2 size={14} /> Destruct
@@ -372,6 +376,8 @@ export default function RoomWorkspace() {
         </div>
       </header>
 
+      {showInvite&&<div className="flex items-center gap-4 p-3 border-b border-border"><QRCodeSVG value={typeof window!=="undefined"?window.location.origin+"/room/session?code="+code:""} size={104} title="Room invitation QR code" style={{background:"white",padding:5}}/><p className="text-sm">Scan this QR to join.</p></div>}
+      {showMembers&&<div className="p-3 border-b border-border space-y-2 max-h-48 overflow-y-auto"><h2 className="font-bold">Room members</h2>{room.users.map((u:any)=><div key={u.username} className="flex items-center justify-between gap-2"><span>{u.avatar} {u.username}</span>{isAdmin&&u.username!==username&&<button className="td-secondary" onClick={()=>{if(confirm("Remove "+u.username+" from the room?"))void roomAction("admin",{operation:"kick",value:u.username},true);}}>Remove member</button>}</div>)}{isAdmin&&<button className="td-secondary" onClick={()=>roomAction("admin",{operation:"lock",value:String(!room.locked)},true)}>{room.locked?"Unlock room":"Lock room"}</button>}</div>}
       {info&&<p role="status" className="px-4 py-2 text-brand">{info}</p>}
       {error && <p role="alert" className="text-red-400 px-4 py-2">{error}</p>}
       <div className="flex-1 flex overflow-hidden">
@@ -379,8 +385,9 @@ export default function RoomWorkspace() {
         {/* Chat Section */}
         <section className={(mobileFiles?"hidden lg:flex ":"flex ")+"flex-1 min-w-0 flex-col border-r border-border bg-[url('/bg-modern.png')] bg-cover bg-center relative"}>
           <div className="absolute inset-0 bg-background/95 backdrop-blur-sm -z-10" />
+          <div className="p-2 border-b border-border flex items-center gap-2"><label htmlFor="room-search" className="text-xs">Search</label><input id="room-search" className="min-w-0 flex-1 p-2 border border-border rounded" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Find message"/><button className="text-xs min-h-11 px-2" onClick={()=>{const data=new Blob([JSON.stringify(room.messages,null,2)],{type:"application/json"});const url=URL.createObjectURL(data);const a=document.createElement("a");a.href=url;a.download="tempdrop-room-"+code+".json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}}>Export chat</button></div>{room.pinned&&<div className="p-2 border-b border-border text-sm break-all"><strong>Pinned: </strong>{room.messages.find((m:any)=>m.id===room.pinned)?.content}{isAdmin&&<button className="ml-2 underline" onClick={()=>roomAction("admin",{operation:"pin",value:""},true)}>Unpin</button>}</div>}
           <div role="log" aria-label="Room messages" aria-live="polite" className="flex-1 min-w-0 overflow-y-auto p-3 sm:p-6 space-y-6">
-            {room?.messages?.map((msg: any) => {
+            {room?.messages?.filter((m:any)=>!search||m.sender.toLowerCase().includes(search.toLowerCase())||m.content.toLowerCase().includes(search.toLowerCase())).map((msg: any) => {
               const isMe = msg.sender === username;
               const isDeleted = msg.deleted;
               const replyObj = msg.replyTo ? room.messages.find((m: any) => m.id === msg.replyTo) : null;
@@ -437,6 +444,7 @@ export default function RoomWorkspace() {
                             </div>
                           )}
                           
+                          {!isDeleted&&<div className="flex flex-wrap gap-1 mt-2"><button className="text-xs px-1" aria-label="Toggle thumbs up reaction" aria-pressed={!!msg.reactions?.["👍"]?.includes(username)} onClick={()=>roomAction("reaction/"+msg.id,{emoji:"👍"})}>👍 {msg.reactions?.["👍"]?.length||0}</button><button className="text-xs px-1" aria-label="Toggle heart reaction" aria-pressed={!!msg.reactions?.["❤️"]?.includes(username)} onClick={()=>roomAction("reaction/"+msg.id,{emoji:"❤️"})}>❤️ {msg.reactions?.["❤️"]?.length||0}</button>{isAdmin&&msg.type==="text"&&<button className="text-xs px-1 underline" onClick={()=>roomAction("admin",{operation:"pin",value:msg.id},true)}>Pin</button>}</div>}
                           {/* Read Receipts */}
                           {isMe && !isDeleted && (
                             <div className="absolute bottom-1 right-2 flex items-center justify-end w-full translate-y-[120%]">
