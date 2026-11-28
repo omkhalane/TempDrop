@@ -20,6 +20,10 @@ Every service API admission is checked atomically against a persistent global le
 
 ## Features and limits
 
+- Private Drop (`/private`): independent random AES-256-GCM key stays in the URL fragment; content, filename and original MIME type are inside the authenticated ciphertext. Server sees ciphertext size, timing and separate access credential. Up to 8 MiB including overhead; multiple files are packed into a ZIP; single retrieval optional. Requires trusted web client. Ordinary transfers and rooms remain distinct and are not all E2EE.
+- Sender management: change or remove ordinary access passwords (not encrypted or sealed transfers), and extend newly created transfers up to 24 hours from creation. Existing older transfers cannot extend without creation metadata.
+- Developer SDK and initial OpenAPI transfer specification: `sdk/zerodrop.mjs` and `public/openapi.json`. Covers upload, metadata, download, sender controls and quotas; encrypted workflows require the web client. Firefox and WebKit basic smoke tests are separate from Chromium's broader suite.
+
 - Workspace overview, mobile navigation, font-size preferences, multiline chat composer, camera QR scanning when the browser supports BarcodeDetector, local image conversion/resizing and image zoom.
 - Direct Drop supports up to 30 files in a client-generated ZIP (128 MiB including overhead), sender pause/resume within the same live connection, estimated remaining time and screen wake lock when supported. It is still memory-buffered; cross-connection recovery is not supported.
 - Emergency operator pause: set `TEMPDROP_PAUSED=true` in Worker environment and redeploy/configure the binding. Service endpoints return 503; quota/status/health and expiration cleanup remain available. Remove the setting to restore service.

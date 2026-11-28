@@ -81,18 +81,58 @@ jobs:
           done
           curl --fail http://127.0.0.1:8788/api/health
           node tests/browser.mjs
+          kill "$pid" 2>/dev/null || true
+          npx --yes wrangler@4 dev --port 8792 --persist-to /tmp/zerodrop-private-browser > /tmp/zerodrop-private-browser.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; cat /tmp/tempdrop-browser.log /tmp/zerodrop-private-browser.log' EXIT
+          for i in {1..90}; do
+            if curl --fail --silent http://127.0.0.1:8792/api/health; then break; fi
+            sleep 2
+          done
+          TEST_URL=http://127.0.0.1:8792 node tests/private-browser.mjs
+          TEST_URL=http://127.0.0.1:8792 node --test tests/sdk.test.mjs
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
           name: browser-failure
           path: browser-failure.png
+  compatibility:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [firefox, webkit]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm install --no-save --package-lock=false playwright
+      - run: npx playwright install --with-deps ${{ matrix.browser }}
+      - name: Cross-engine browser smoke test
+        env:
+          BROWSER: ${{ matrix.browser }}
+        run: |
+          set -euo pipefail
+          npx --yes wrangler@4 dev --port 8793 --persist-to /tmp/zerodrop-compat > /tmp/zerodrop-compat.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; cat /tmp/zerodrop-compat.log' EXIT
+          for i in {1..90}; do
+            if curl --fail --silent http://127.0.0.1:8793/api/health; then break; fi
+            sleep 2
+          done
+          TEST_URL=http://127.0.0.1:8793 node tests/compat-browser.mjs
   live-readonly:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
       - name: Report production responses without writing user data
         run: |
-          for route in / /brand/og.png /brand/icon-192.png /brand/icon-512.png /workspace /media /direct /secret /transfers /requests /snippets /manifest.webmanifest /sw.js /about /contact /donate /room /api/health /status /api/status; do
+          for route in / /brand/og.png /brand/icon-192.png /brand/icon-512.png /workspace /media /direct /secret /private /transfers /requests /snippets /manifest.webmanifest /sw.js /about /contact /donate /room /api/health /status /api/status; do
             echo "=== $route ==="
             curl --max-time 15 --silent --show-error --location --output /tmp/response --write-out '%{http_code}\n' "https://tempdrop.om-khalane-dev.workers.dev$route" || true
             if [[ "$route" == /api/* && -f /tmp/response ]]; then head -c 2000 /tmp/response; echo; fi
