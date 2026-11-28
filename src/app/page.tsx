@@ -47,7 +47,7 @@ export default function Home() {
     if (isEncrypted && !password) { alert("Set a password to enable encryption."); return; }
     if (files.length > 10 || files.reduce((n, f) => n + f.size, 0) > 8 * 1024 * 1024 - 160) { alert("Choose up to 10 files, 8 MiB total."); return; }
     setIsUploading(true);
-    setUploadProgress(10);
+    setUploadProgress(0);
     
     try {
       const formData = new FormData();
@@ -169,7 +169,7 @@ export default function Home() {
     setReceiveError(null);
     
     try {
-      let response = await fetch(`${apiUrl}/api/metadata/${receiveCode}`, {
+      const response = await fetch(`${apiUrl}/api/metadata/${receiveCode}`, {
         method: requiresPassword ? 'POST' : 'GET',
         headers: requiresPassword ? { 'Content-Type': 'application/json' } : {},
         body: requiresPassword ? JSON.stringify({ password: receivePassword }) : undefined
@@ -180,7 +180,7 @@ export default function Home() {
       if (!response.ok) {
         if (data.requiresPassword) {
           setRequiresPassword(true);
-          throw new Error("Password required");
+          throw new Error(data.error || "Password required");
         }
         throw new Error(data.error || "File not found or expired");
       }
@@ -214,7 +214,7 @@ export default function Home() {
 
       if (metadata.textContent && index === 0) {
         const text = await blob.text();
-        navigator.clipboard.writeText(text);
+        await navigator.clipboard.writeText(text);
         alert("Text copied to clipboard!");
         setIsDownloading(false);
         return;
@@ -225,7 +225,7 @@ export default function Home() {
       a.href = url;
       a.download = fileMeta.filename;
       a.click();
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (err) {
       alert("Download failed or incorrect encryption password.");
     } finally {
@@ -379,7 +379,7 @@ export default function Home() {
                     <div>
                       <label className="text-xs font-medium text-foreground/60 mb-1 block">Password Protect</label>
                       <input 
-                        type="password" placeholder="Optional password" value={password} onChange={(e) => setPassword(e.target.value)}
+                        type="password" placeholder="Optional password" value={password} maxLength={128} onChange={(e) => { setPassword(e.target.value); if (!e.target.value) setIsEncrypted(false); }}
                         className="w-full p-3 rounded-xl bg-background border border-border outline-none text-sm"
                       />
                     </div>
@@ -415,7 +415,7 @@ export default function Home() {
                     <input 
                       type="text" value={receiveCode} onChange={(e) => { setReceiveCode(e.target.value.toUpperCase()); setReceiveError(null); setRequiresPassword(false); setReceivePassword(""); }}
                       placeholder="ENTER 16-CHARACTER CODE" maxLength={16}
-                      className="w-full text-center text-3xl font-bold tracking-[0.2em] p-4 rounded-xl bg-background border border-border focus:border-brand outline-none uppercase"
+                      className="w-full text-center text-base sm:text-lg font-bold tracking-wide p-4 rounded-xl bg-background border border-border focus:border-brand outline-none uppercase"
                     />
                     
                     {requiresPassword && (

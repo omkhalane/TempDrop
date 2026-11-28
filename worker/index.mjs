@@ -138,6 +138,7 @@ export class Drop {
       if(!Number.isInteger(duration)|| !(transfer?[300,600,1800,3600,43200,86400]:[60,360,1440]).includes(duration)) return fail("Invalid expiration");
       const expiresAt=Date.now()+duration*(transfer?1000:60000);
       const encrypted=str(form,"isEncrypted")==="true";
+      if(encrypted&&!password) return fail("Encryption requires a password");
       const entries=transfer?await this.writeFiles(asFiles(form),form,encrypted):[];
       if(this.load()) return fail("Code collision, please retry",409);
       await this.ctx.storage.setAlarm(expiresAt);
@@ -158,6 +159,7 @@ export class Drop {
       }
       let password="";
       if(method==="POST") {
+        if(Number(req.headers.get("content-length"))>1024) return fail("Invalid password");
         const raw=await req.text();
         if(raw.length>1024) return fail("Invalid password");
         try{password=JSON.parse(raw).password;}catch{return fail("Invalid password");}
@@ -184,7 +186,7 @@ export class Drop {
       s=this.load();
       if(!s||s.expiresAt<=Date.now()) return fail("Room expired",404);
       const username=str(form,"username").trim(), avatar=str(form,"avatar");
-      if(!username||username.length>24||!["😎","🤖","👻","👽","🦊"].includes(avatar)) return fail("Invalid identity");
+      if(!username||username.length>24||["__proto__","constructor","prototype"].includes(username.toLowerCase())||!["😎","🤖","👻","👽","🦊"].includes(avatar)) return fail("Invalid identity");
       if(s.users.length>=12) return fail("Room is full",409);
       if(s.users.some(u=>u.username.toLowerCase()===username.toLowerCase())) return fail("Username already taken",409);
       const t=random(24);s.users.push({username,avatar,token:t});this.save(s);return json({token:t,username},201);
@@ -232,7 +234,7 @@ export class Drop {
     }
     if(parts[1]==="typing" && method==="POST"){
       const form=await boundedForm(req);
-      s=this.load();if(!s||!user())return fail("Room expired or unauthorized",401);
+      s=this.load();if(!s||s.expiresAt<=Date.now()||!user())return fail("Room expired or unauthorized",401);
       if(str(form,"isTyping")==="true")s.typingUsers[user().username]=Date.now();else delete s.typingUsers[user().username];
       this.save(s);return json({ok:true});
     }

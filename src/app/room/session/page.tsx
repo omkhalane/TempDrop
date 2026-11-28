@@ -44,7 +44,7 @@ export default function RoomWorkspace() {
   // Fetch Room Data (Polling)
   const fetchRoom = useCallback(async (silent = false) => {
     try {
-      if (!silent) setIsLoading(true);
+      if (!silent) { setIsLoading(true); setError(null); }
       const res = await fetch(`${apiUrl}/api/room/${code}`, { headers: userToken ? { Authorization: `Bearer ${userToken}` } : {}, cache: "no-store" });
       if (!res.ok) {
         if (res.status === 404) {
@@ -54,7 +54,8 @@ export default function RoomWorkspace() {
         throw new Error("Failed to fetch room");
       }
       const data = await res.json();
-      setRoom(data); setError(null); setNeedsJoin(!data.authenticated); if (data.username) setUsername(data.username);
+      if (silent) setError(previous => previous?.startsWith("Connection unavailable") ? null : previous);
+      setRoom(data); setNeedsJoin(!data.authenticated); if (data.username) setUsername(data.username);
       
       // Auto-scroll logic if new message arrived
       if (messagesEndRef.current && !silent) {
@@ -81,6 +82,13 @@ export default function RoomWorkspace() {
     fetchRoom().then(() => { if (!stopped) timer = setTimeout(poll, 8000); });
     return () => { stopped = true; clearTimeout(timer); };
   }, [fetchRoom, userToken]);
+
+  useEffect(() => () => {
+    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+    if (markReadTimeoutRef.current) clearTimeout(markReadTimeoutRef.current);
+    const recorder = mediaRecorderRef.current;
+    if (recorder) { recorder.onstop = null; if (recorder.state !== "inactive") recorder.stop(); recorder.stream.getTracks().forEach(t => t.stop()); }
+  }, []);
 
   // Mark as read when new messages appear
   useEffect(() => {
@@ -118,6 +126,7 @@ export default function RoomWorkspace() {
       addRoomToken(code, data.token);
       setUsername(data.username);
       setPassword("");
+      setError(null);
     } catch (err: any) {
       setError(err.message);
     }
@@ -196,25 +205,29 @@ export default function RoomWorkspace() {
       };
 
       mediaRecorder.onstop = async () => {
+        try {
         const audioBlob = new Blob(audioChunksRef.current, { type: mediaRecorder.mimeType || 'audio/webm' });
         const uploadData = new FormData();
         uploadData.append("file", audioBlob, "voice_message." + (audioBlob.type.includes("mp4") ? "m4a" : audioBlob.type.includes("ogg") ? "ogg" : "webm"));
         
         const upRes = await fetch(`${apiUrl}/api/upload`, { method: "POST", headers: { Authorization: `Bearer ${userToken}`, "X-Room-Code": code }, body: uploadData });
+        if (!upRes.ok) throw new Error((await upRes.json()).error || "Voice upload failed");
         if (upRes.ok) {
            const { code: audioCode } = await upRes.json();
            const msgData = new FormData();
            msgData.append("type", "voice");
            msgData.append("content", audioCode);
            if (replyTo) msgData.append("replyTo", replyTo.id);
-           await fetch(`${apiUrl}/api/room/${code}/message`, {
+           const sent = await fetch(`${apiUrl}/api/room/${code}/message`, {
               method: "POST",
               headers: { "Authorization": `Bearer ${userToken}` },
               body: msgData
            });
+           if (!sent.ok) throw new Error((await sent.json()).error || "Voice message failed");
            setReplyTo(null);
            fetchRoom(true);
         }
+        } catch (err) { alert(err instanceof Error ? err.message : "Voice upload failed"); }
       };
 
       mediaRecorder.start();
@@ -249,6 +262,8 @@ export default function RoomWorkspace() {
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!e.target.files?.length) return;
     const file = e.target.files[0];
+    e.target.value = "";
+    if (file.size > 8 * 1024 * 1024) { alert("Maximum attachment size is 8 MiB"); return; }
     try {
       const formData = new FormData();
       formData.append("file", file);
@@ -260,11 +275,12 @@ export default function RoomWorkspace() {
         const msgData = new FormData();
         msgData.append("type", "file");
         msgData.append("content", JSON.stringify({ code: fCode, name: file.name, type: file.type }));
-        await fetch(`${apiUrl}/api/room/${code}/message`, {
+        const sent = await fetch(`${apiUrl}/api/room/${code}/message`, {
            method: "POST",
            headers: { "Authorization": `Bearer ${userToken}` },
            body: msgData
         });
+        if (!sent.ok) throw new Error((await sent.json()).error || "File message failed");
         fetchRoom(true);
       }
     } catch (err) {
@@ -302,7 +318,7 @@ export default function RoomWorkspace() {
              </div>
              <input type="text" placeholder="CODENAME" maxLength={24} value={username} onChange={e => setUsername(e.target.value)} required className="w-full p-4 rounded-xl bg-black/50 border border-border focus:border-brand outline-none text-center font-mono tracking-widest transition-all" />
              {room?.password && (
-               <input type="password" placeholder="DECRYPTION KEY" value={password} onChange={e => setPassword(e.target.value)} required className="w-full p-4 rounded-xl bg-black/50 border border-border focus:border-brand outline-none text-center font-mono tracking-widest transition-all" />
+               <input type="password" placeholder="ROOM PASSWORD" value={password} onChange={e => setPassword(e.target.value)} required className="w-full p-4 rounded-xl bg-black/50 border border-border focus:border-brand outline-none text-center font-mono tracking-widest transition-all" />
              )}
              {error && <p className="text-red-400 text-sm font-semibold">{error}</p>}
              <button type="submit" className="w-full py-4 mt-4 rounded-xl bg-foreground text-background font-bold tracking-widest hover:bg-white hover:scale-[1.02] active:scale-95 transition-all shadow-lg">Authenticate</button>
