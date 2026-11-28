@@ -47,3 +47,35 @@ export class ProviderCache{
  async get(){const state=analyticsState(this.env);if(state!=="enabled")return {state};const now=Date.now(),cached=await this.storage.get("provider-usage-v3");if(cached&&now>=cached.checkedAt&&now-cached.checkedAt<(cached.state==="available"?600000:120000)&&cached.day===utcRange(now).day.slice(0,10))return cached;
  if(!this.pending)this.pending=(async()=>{const value=await readProviderUsage(this.env);await this.storage.put("provider-usage-v3",value);return value;})().finally(()=>{this.pending=null;});return this.pending;}
 }
+
+// Independent, account-level resource queries. Missing data remains null; peaks are not total storage.
+const RESOURCE_FIELDS={
+ cpuMicroseconds:["durableObjectsPeriodicGroups","sum","cpuTime"],
+ durationGbSeconds:["durableObjectsPeriodicGroups","sum","duration"],
+ sqlRowsRead:["durableObjectsPeriodicGroups","sum","rowsRead"],
+ sqlRowsWritten:["durableObjectsPeriodicGroups","sum","rowsWritten"],
+ storagePeakBytes:["durableObjectsStorageGroups","max","storedBytes"],
+ kvOperations:["kvOperationsAdaptiveGroups","sum","requests"],
+ kvPeakBytes:["kvStorageAdaptiveGroups","max","byteCount"],
+ d1RowsRead:["d1AnalyticsAdaptiveGroups","sum","rowsRead"],
+ d1RowsWritten:["d1AnalyticsAdaptiveGroups","sum","rowsWritten"],
+ d1PeakBytes:["d1StorageAdaptiveGroups","max","databaseSizeBytes"]
+};
+export async function readProviderResources(env,fetcher=fetch,now=Date.now()){
+ const state=analyticsState(env);if(state!=="enabled")return {state,checkedAt:now};
+ const day=utcRange(now).day.slice(0,10);
+ const results=await Promise.all(Object.entries(RESOURCE_FIELDS).map(async ([key,[node,agg,field]])=>{
+  try{const query="query ZeroDropResource($accountTag: string!, $day: Date!) { viewer { accounts(filter: {accountTag: $accountTag}) { "+node+"(limit: 1, filter: {date_geq: $day,date_leq: $day}) { "+agg+" { "+field+" } } } } }";
+   const r=await fetcher("https://api.cloudflare.com/client/v4/graphql",{method:"POST",headers:{Authorization:"Bearer "+env.CLOUDFLARE_ANALYTICS_TOKEN.trim(),"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify({query,variables:{accountTag:env.CLOUDFLARE_ACCOUNT_ID.trim(),day}}),signal:AbortSignal.timeout(5000),redirect:"manual"});
+   if(r.status>=300&&r.status<400)return [key,null,"unexpected_redirect"];const d=await r.json().catch(()=>null);const errors=Array.isArray(d?.errors)?d.errors:[];if(!r.ok||errors.length)return [key,null,classifyProviderError(r.status,errors.map(e=>e?.message))];
+   const rows=d?.data?.viewer?.accounts?.[0]?.[node];if(Array.isArray(rows)&&!rows.length)return [key,null,"no_data"];const n=rows?.length===1?rows[0]?.[agg]?.[field]:null;return typeof n==="number"&&Number.isFinite(n)&&n>=0?[key,n,null]:[key,null,"invalid_response"];
+  }catch(e){return [key,null,e?.name==="TimeoutError"||e?.name==="AbortError"?"timeout":"network_error"];}
+ }));
+ const metrics=Object.fromEntries(results.map(([k,v])=>[k,v])),diagnostics=Object.fromEntries(results.filter(x=>x[2]).map(([k,_,e])=>[k,e]));const available=results.filter(x=>x[1]!==null).length;
+ return {state:available===results.length?"available":available?"partial":"unavailable",day,checkedAt:now,metrics,diagnostics};
+}
+export class ResourceCache{
+ constructor(storage,env){this.storage=storage;this.env=env;}
+ async get(){const state=analyticsState(this.env);if(state!=="enabled")return {state};const now=Date.now(),cached=await this.storage.get("provider-resources-v1");if(cached&&cached.day===utcRange(now).day.slice(0,10)&&now>=cached.checkedAt&&now-cached.checkedAt<900000)return cached;
+ if(!this.pending)this.pending=(async()=>{const value=await readProviderResources(this.env);await this.storage.put("provider-resources-v1",value);return value;})().finally(()=>{this.pending=null;});return this.pending;}
+}
