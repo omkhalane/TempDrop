@@ -6,6 +6,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: verify-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -25,7 +28,7 @@ jobs:
           path: npm-audit.json
       - run: python3 -m py_compile sdk/zerodrop.py
       - run: python3 -m unittest discover -s tests -p python_sdk_test.py
-      - run: node --test tests/developer-unit.test.mjs
+      - run: node --test tests/developer-unit.test.mjs tests/infrastructure-unit.test.mjs
       - run: npm run build
       - run: node --experimental-strip-types --test tests/stream-unit.test.mjs tests/call-unit.test.mjs tests/provider-allowance.test.mjs tests/share-tools.test.mjs tests/local-media.test.mjs tests/encrypted-room.test.mjs tests/device-trust.test.mjs tests/document-tools.test.mjs
       - name: Start local Worker and run API integration tests
