@@ -60,11 +60,13 @@ export default {
       const creating=req.method==="POST"&&(path[1]==="upload"||(path[1]==="room"&&path.length===2)||(path[1]==="direct"&&path.length===2)||requestWrite);
       const bucket=viewing?"status":requestWrite?"request":creating?"create":"api";
       if(!(await (creating?env.CREATE_LIMIT:env.API_LIMIT).limit({key:bucket+":"+ip})).success)return Response.json({error:"Too many requests. Retry in one minute.",scope:"burst",retryAfter:60},{status:429,headers:{"Cache-Control":"no-store","Retry-After":"60","X-RateLimit-Scope":"burst"}});
-      const ledger=await env.DROPS.get(env.DROPS.idFromName("tempdrop-quota-v1")).fetch(new Request(new URL("/quota",url),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({ip,cookie:quotaCookie(req),cost:viewing?0:operationCost(path,req.method)})}));
+      const ledger=await env.DROPS.get(env.DROPS.idFromName("tempdrop-quota-v1")).fetch(new Request(new URL("/quota",url),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({ip,cookie:quotaCookie(req),cost:viewing||env.TEMPDROP_PAUSED==="true"?0:operationCost(path,req.method)})}));
       if(!ledger.ok)throw Error("Quota ledger unavailable");
       const {view,issued}=await ledger.json();if(!view||typeof view.allowed!=="boolean")throw Error("Quota ledger unavailable");
       const finish=response=>{if(response.status===101)return response;const headers=new Headers(response.headers);for(const [k,v] of Object.entries(quotaHeaders(view)))headers.set(k,v);if(issued)headers.append("Set-Cookie",cookieHeader(issued,url.protocol==="https:"));headers.set("Cache-Control","no-store");return new Response(response.body,{status:response.status,statusText:response.statusText,headers});};
-      if(viewing&&path[1]==="quota")return finish(json({quota:view}));
+      const maintenance=env.TEMPDROP_PAUSED==="true";
+      if(viewing&&path[1]==="quota")return finish(json({quota:view,maintenance}));
+      if(maintenance){if(viewing&&path[1]==="status")return finish(json({ok:false,paused:true,maintenance:true,quota:view,apiCheckedAt:Date.now(),checks:{api:true,rateLimit:true},limits:LIMITS},503));return finish(Response.json({error:"TempDrop is temporarily paused by its operator.",scope:"maintenance"},{status:503,headers:{"Retry-After":"300"}}));}
       if(!view.allowed){const retryAfter=Math.max(1,Math.ceil((view.resetAt-Date.now())/1000));return finish(Response.json({error:view.scope==="system"?"TempDrop system quota exhausted. Services are paused until the reset.":"Your anonymous device or network quota is exhausted. Try again after the reset.",scope:view.scope,retryAfter,resetAt:view.resetAt,quota:view},{status:429,headers:{"Retry-After":String(retryAfter)}}));}
       if (path[1] === "status" && path.length === 2 && req.method === "GET") {
         const start=Date.now();

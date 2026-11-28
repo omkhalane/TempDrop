@@ -12,6 +12,10 @@ Every service API admission is checked atomically against a persistent global le
 
 ## Features and limits
 
+- Workspace overview, mobile navigation, font-size preferences, multiline chat composer, camera QR scanning when the browser supports BarcodeDetector, local image conversion/resizing and image zoom.
+- Direct Drop supports up to 30 files in a client-generated ZIP (128 MiB including overhead), sender pause/resume within the same live connection, estimated remaining time and screen wake lock when supported. It is still memory-buffered; cross-connection recovery is not supported.
+- Emergency operator pause: set `TEMPDROP_PAUSED=true` in Worker environment and redeploy/configure the binding. Service endpoints return 503; quota/status/health and expiration cleanup remain available. Remove the setting to restore service.
+
 - Authenticated hibernating WebSockets notify rooms of changes; online presence and reconnect with polling fallback. Mutations remain authenticated HTTP requests.
 - Receive-only file requests: public upload code, private owner credential, close/delete, 10 files / 8 MiB total per inbox.
 - Snippet studio with safe text/keyword and basic Markdown preview, one-hour sharing; dark/light/system/high contrast appearance controls; PWA manifest and offline fallback (no private cache).
